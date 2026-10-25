@@ -1,0 +1,3 @@
+[submodule "planning"]
+	path = planning
+	url = https://github.com/daconjurer/voltarb-planning.git
