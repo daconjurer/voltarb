@@ -22,16 +22,18 @@
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 macro_rules! unit {
-    ($(#[$doc:meta])* $name:ident) => {
+    ($(#[$doc:meta])* $name:ident, $unit:literal) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-        pub struct $name(f64);
+        pub struct $name(#[doc = concat!("Value in ", $unit, ".")] f64);
 
         impl $name {
+            #[doc = concat!("Wraps a value in ", $unit, ".")]
             pub const fn new(value: f64) -> Self {
                 Self(value)
             }
 
+            #[doc = concat!("The raw value in ", $unit, ".")]
             pub const fn value(self) -> f64 {
                 self.0
             }
@@ -75,24 +77,29 @@ macro_rules! unit {
 }
 
 unit!(
-    /// Power in MW.
-    Power
+    /// Power in [MW](crate::glossary#mw).
+    Power,
+    "MW"
 );
 unit!(
-    /// Energy in MWh.
-    Energy
+    /// Energy in [MWh](crate::glossary#mwh).
+    Energy,
+    "MWh"
 );
 unit!(
     /// Duration in hours.
-    Duration
+    Duration,
+    "hours"
 );
 unit!(
-    /// Price in currency per MWh.
-    Price
+    /// Price in currency per [MWh](crate::glossary#mwh).
+    Price,
+    "currency per MWh"
 );
 unit!(
     /// Money in the price series' currency.
-    Money
+    Money,
+    "currency"
 );
 
 impl Mul<Duration> for Power {

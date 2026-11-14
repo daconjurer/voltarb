@@ -5,36 +5,51 @@ use crate::units::{Energy, Power, Price};
 /// Raw battery parameters, validated by [`Battery::new`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BatteryParams {
+    /// Nameplate [capacity](crate::glossary#capacity), `> 0`.
     pub capacity: Energy,
+    /// [Power rating](crate::glossary#power-rating) for both charge and discharge, `> 0`.
     pub power: Power,
-    /// Round-trip efficiency in (0, 1].
+    /// [Round-trip efficiency](crate::glossary#round-trip-efficiency) in `(0, 1]`.
     pub efficiency: f64,
-    /// Lower SoC bound as a fraction of capacity.
+    /// Lower [SoC](crate::glossary#soc) bound, `0 <= soc_min < soc_max`.
     pub soc_min: f64,
-    /// Upper SoC bound as a fraction of capacity.
+    /// Upper [SoC](crate::glossary#soc) bound, `soc_min < soc_max <= 1`.
     pub soc_max: f64,
-    /// Initial SoC as a fraction of capacity.
+    /// [SoC](crate::glossary#soc) at the start of the horizon, within `[soc_min, soc_max]`.
     pub soc_initial: f64,
-    /// Cost per MWh discharged from the cells (cell side).
+    /// [Degradation cost](crate::glossary#degradation-cost) per MWh discharged from the cells, `>= 0`.
     pub degradation_cost: Price,
 }
 
+/// Why a [`BatteryParams`] was rejected by [`Battery::new`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum BatteryError {
+    /// The named parameter is NaN or infinite.
     #[error("{0} must be finite")]
     NonFinite(&'static str),
+    /// Capacity is zero or negative.
     #[error("capacity must be positive, got {0} MWh")]
     NonPositiveCapacity(f64),
+    /// Power rating is zero or negative.
     #[error("power must be positive, got {0} MW")]
     NonPositivePower(f64),
+    /// Round-trip efficiency is outside `(0, 1]`.
     #[error("efficiency must be in (0, 1], got {0}")]
     Efficiency(f64),
+    /// SoC bounds violate `0 <= soc_min < soc_max <= 1`.
     #[error(
         "SoC bounds must satisfy 0 <= soc_min < soc_max <= 1, got soc_min={soc_min}, soc_max={soc_max}"
     )]
-    SocBounds { soc_min: f64, soc_max: f64 },
+    SocBounds {
+        /// The rejected lower bound.
+        soc_min: f64,
+        /// The rejected upper bound.
+        soc_max: f64,
+    },
+    /// Initial SoC is outside `[soc_min, soc_max]`.
     #[error("soc_initial must be within [soc_min, soc_max], got {0}")]
     SocInitial(f64),
+    /// Degradation cost is negative.
     #[error("degradation cost must be non-negative, got {0}")]
     NegativeDegradationCost(f64),
 }
@@ -42,10 +57,12 @@ pub enum BatteryError {
 /// A battery whose parameters are known to be physically valid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Battery {
+    /// The parameters, validated on construction.
     params: BatteryParams,
 }
 
 impl Battery {
+    /// Validates `params`, returning the first rule they break.
     pub fn new(params: BatteryParams) -> Result<Self, BatteryError> {
         let p = params;
         for (name, value) in [
@@ -87,24 +104,27 @@ impl Battery {
         Ok(Self { params })
     }
 
+    /// The validated parameters.
     pub fn params(&self) -> &BatteryParams {
         &self.params
     }
 
-    /// Charging efficiency, `√η_rt` (losses split evenly between charge and discharge).
+    /// Charge efficiency `η_c = √η_rt`, see [round-trip efficiency](crate::glossary#round-trip-efficiency).
     pub fn eta_charge(&self) -> f64 {
         self.params.efficiency.sqrt()
     }
 
-    /// Discharging efficiency, `√η_rt`.
+    /// Discharge efficiency `η_d = √η_rt`, see [round-trip efficiency](crate::glossary#round-trip-efficiency).
     pub fn eta_discharge(&self) -> f64 {
         self.params.efficiency.sqrt()
     }
 
+    /// Lowest allowed stored energy, `soc_min · capacity`.
     pub fn energy_min(&self) -> Energy {
         self.params.capacity * self.params.soc_min
     }
 
+    /// Highest allowed stored energy, `soc_max · capacity`.
     pub fn energy_max(&self) -> Energy {
         self.params.capacity * self.params.soc_max
     }

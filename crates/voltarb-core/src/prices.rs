@@ -2,34 +2,61 @@
 
 use crate::units::{Duration, Price};
 
+/// Currency of a [`PriceSeries`]; never mixed within one run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Currency {
+    /// Euro, for continental bidding zones.
     Eur,
+    /// Pound sterling, for GB.
     Gbp,
 }
 
+/// Why input was rejected by [`PriceSeries::new`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum PriceError {
+    /// No periods were given.
     #[error("price series is empty")]
     Empty,
+    /// Prices and durations have different lengths.
     #[error("{prices} prices but {durations} durations")]
-    LengthMismatch { prices: usize, durations: usize },
+    LengthMismatch {
+        /// Number of prices given.
+        prices: usize,
+        /// Number of durations given.
+        durations: usize,
+    },
+    /// A price is NaN or infinite.
     #[error("price at period {index} is not finite: {value}")]
-    NonFinitePrice { index: usize, value: f64 },
+    NonFinitePrice {
+        /// Zero-based period index of the first offending price.
+        index: usize,
+        /// The offending price.
+        value: f64,
+    },
+    /// A duration is NaN, infinite, zero or negative.
     #[error("duration at period {index} must be finite and positive, got {value} h")]
-    InvalidDuration { index: usize, value: f64 },
+    InvalidDuration {
+        /// Zero-based period index of the first offending duration.
+        index: usize,
+        /// The offending duration in hours.
+        value: f64,
+    },
 }
 
-/// Prices with the duration of each period, so mixed 60/30/15-minute resolution is supported.
+/// Prices with the duration of each [period](crate::glossary#period), so mixed 60/30/15-minute resolution is supported.
 /// Negative prices are valid.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PriceSeries {
+    /// Price of each period.
     prices: Vec<Price>,
+    /// Duration of each period, same length as `prices`.
     durations: Vec<Duration>,
+    /// Currency of every price.
     currency: Currency,
 }
 
 impl PriceSeries {
+    /// Validates and builds a series, returning the first problem found.
     pub fn new(
         prices: Vec<Price>,
         durations: Vec<Duration>,
@@ -71,14 +98,17 @@ impl PriceSeries {
         })
     }
 
+    /// Price of each period.
     pub fn prices(&self) -> &[Price] {
         &self.prices
     }
 
+    /// Duration of each period.
     pub fn durations(&self) -> &[Duration] {
         &self.durations
     }
 
+    /// Currency of every price.
     pub fn currency(&self) -> Currency {
         self.currency
     }
