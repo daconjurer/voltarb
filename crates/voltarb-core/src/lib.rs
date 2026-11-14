@@ -1,7 +1,9 @@
 //! Battery arbitrage optimiser core: units, battery model, schedules and solvers.
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn pipeline_runs() {}
-}
+pub mod battery;
+pub mod prices;
+pub mod units;
+
+pub use battery::{Battery, BatteryError, BatteryParams};
+pub use prices::{Currency, PriceError, PriceSeries};
+pub use units::{Duration, Energy, Money, Power, Price};
