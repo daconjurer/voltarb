@@ -27,24 +27,6 @@ macro_rules! unit {
         #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
         pub struct $name(#[doc = concat!("Value in ", $unit, ".")] f64);
 
-        impl $name {
-            #[doc = concat!("Wraps a value in ", $unit, ".")]
-            pub const fn new(value: f64) -> Self {
-                Self(value)
-            }
-
-            #[doc = concat!("The raw value in ", $unit, ".")]
-            pub const fn value(self) -> f64 {
-                self.0
-            }
-        }
-
-        impl From<f64> for $name {
-            fn from(value: f64) -> Self {
-                Self(value)
-            }
-        }
-
         impl Add for $name {
             type Output = Self;
             fn add(self, rhs: Self) -> Self {
@@ -76,6 +58,29 @@ macro_rules! unit {
     };
 }
 
+/// Adds `new`, `value` and `From<f64>` for units with a single natural scale.
+macro_rules! single_scale {
+    ($($name:ident, $unit:literal);* $(;)?) => {$(
+        impl $name {
+            #[doc = concat!("Wraps a value in ", $unit, ".")]
+            pub const fn new(value: f64) -> Self {
+                Self(value)
+            }
+
+            #[doc = concat!("The raw value in ", $unit, ".")]
+            pub const fn value(self) -> f64 {
+                self.0
+            }
+        }
+
+        impl From<f64> for $name {
+            fn from(value: f64) -> Self {
+                Self(value)
+            }
+        }
+    )*};
+}
+
 unit!(
     /// Power in [MW](crate::glossary#mw).
     Power,
@@ -87,7 +92,9 @@ unit!(
     "MWh"
 );
 unit!(
-    /// Duration in hours.
+    /// A time span, stored in hours so that `Power * Duration = Energy` needs no conversion factor.
+    ///
+    /// Construct and read it in an explicit unit, for example [`Duration::from_minutes`].
     Duration,
     "hours"
 );
@@ -101,6 +108,35 @@ unit!(
     Money,
     "currency"
 );
+
+single_scale!(
+    Power, "MW";
+    Energy, "MWh";
+    Price, "currency per MWh";
+    Money, "currency";
+);
+
+impl Duration {
+    /// A span of `hours` hours.
+    pub const fn from_hours(hours: f64) -> Self {
+        Self(hours)
+    }
+
+    /// A span of `minutes` minutes.
+    pub const fn from_minutes(minutes: f64) -> Self {
+        Self(minutes / 60.0)
+    }
+
+    /// The span in hours.
+    pub const fn as_hours(self) -> f64 {
+        self.0
+    }
+
+    /// The span in minutes.
+    pub const fn as_minutes(self) -> f64 {
+        self.0 * 60.0
+    }
+}
 
 impl Mul<Duration> for Power {
     type Output = Energy;
@@ -129,8 +165,14 @@ mod tests {
 
     #[test]
     fn cross_unit_operators() {
-        assert_eq!(Power::new(2.0) * Duration::new(0.5), Energy::new(1.0));
-        assert_eq!(Energy::new(3.0) / Duration::new(0.25), Power::new(12.0));
+        assert_eq!(
+            Power::new(2.0) * Duration::from_minutes(30.0),
+            Energy::new(1.0)
+        );
+        assert_eq!(
+            Energy::new(3.0) / Duration::from_minutes(15.0),
+            Power::new(12.0)
+        );
         assert_eq!(Energy::new(2.0) * Price::new(-10.0), Money::new(-20.0));
     }
 
@@ -145,7 +187,22 @@ mod tests {
 
     #[test]
     fn boundary_conversions() {
-        assert_eq!(Duration::from(0.25), Duration::new(0.25));
+        assert_eq!(Energy::from(0.25), Energy::new(0.25));
         assert_eq!(Price::new(42.5).value().to_bits(), 42.5_f64.to_bits());
+    }
+
+    #[test]
+    fn duration_units() {
+        assert_eq!(Duration::from_minutes(30.0), Duration::from_hours(0.5));
+        assert_eq!(
+            Duration::from_minutes(15.0).as_hours().to_bits(),
+            0.25_f64.to_bits()
+        );
+        assert_eq!(
+            Duration::from_hours(1.5).as_minutes().to_bits(),
+            90.0_f64.to_bits()
+        );
+        // One minute is not exact in binary, but round-trips well within solver tolerances.
+        assert!((Duration::from_minutes(1.0).as_minutes() - 1.0).abs() < 1e-12);
     }
 }

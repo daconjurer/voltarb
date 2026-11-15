@@ -84,11 +84,11 @@ impl PriceSeries {
         if let Some((index, d)) = durations
             .iter()
             .enumerate()
-            .find(|(_, d)| !d.value().is_finite() || d.value() <= 0.0)
+            .find(|(_, d)| !d.as_hours().is_finite() || d.as_hours() <= 0.0)
         {
             return Err(PriceError::InvalidDuration {
                 index,
-                value: d.value(),
+                value: d.as_hours(),
             });
         }
         Ok(Self {
@@ -121,7 +121,11 @@ mod tests {
     fn series(prices: &[f64], durations: &[f64]) -> Result<PriceSeries, PriceError> {
         PriceSeries::new(
             prices.iter().copied().map(Price::new).collect(),
-            durations.iter().copied().map(Duration::new).collect(),
+            durations
+                .iter()
+                .copied()
+                .map(Duration::from_hours)
+                .collect(),
             Currency::Gbp,
         )
     }
@@ -130,7 +134,7 @@ mod tests {
     fn accepts_mixed_resolution_and_negative_prices() {
         let s = series(&[50.0, -10.0, 0.0], &[1.0, 0.5, 0.25]).expect("valid series");
         assert_eq!(s.prices()[1], Price::new(-10.0));
-        assert_eq!(s.durations()[2], Duration::new(0.25));
+        assert_eq!(s.durations()[2], Duration::from_minutes(15.0));
         assert_eq!(s.currency(), Currency::Gbp);
     }
 
