@@ -8,6 +8,7 @@ edition = "2024"
 repository = "https://github.com/daconjurer/voltarb"
 
 [workspace.lints.rust]
+missing_docs = "warn"
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
