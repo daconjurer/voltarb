@@ -99,6 +99,16 @@ impl Battery {
     pub fn energy_max(&self) -> Energy {
         self.params.capacity * self.params.soc_max
     }
+
+    /// Stored energy at the start of the horizon, `soc_initial · capacity`.
+    pub fn energy_initial(&self) -> Energy {
+        self.params.capacity * self.params.soc_initial
+    }
+
+    /// [Usable capacity](crate::glossary#usable-capacity), `energy_max - energy_min`.
+    pub fn usable_energy(&self) -> Energy {
+        self.energy_max() - self.energy_min()
+    }
 }
 
 fn all_finite(p: &BatteryParams) -> Result<(), BatteryError> {
@@ -185,6 +195,8 @@ mod tests {
         assert!((b.eta_discharge() - 0.9).abs() < 1e-12);
         assert!((b.energy_min().value() - 0.2).abs() < 1e-12);
         assert!((b.energy_max().value() - 1.8).abs() < 1e-12);
+        assert!((b.energy_initial().value() - 1.0).abs() < 1e-12);
+        assert!((b.usable_energy().value() - 1.6).abs() < 1e-12);
     }
 
     #[test]

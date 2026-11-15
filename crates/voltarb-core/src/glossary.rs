@@ -51,3 +51,46 @@
 //!
 //! One interval of a [`PriceSeries`](crate::PriceSeries), with a single price and a duration `Δ` in hours.
 //! Durations may differ between periods (60, 30 or 15 minutes).
+//!
+//! ## Settlement period
+//!
+//! The GB market's trading interval: 30 minutes, numbered 1 to 48 within a day (46 or 50 on clock-change days).
+//! A GB price series is one [period](#period) per settlement period; the core only sees durations, never the numbering.
+//!
+//! ## Trajectory
+//!
+//! A battery's path through a horizon of `n` [periods](#period), as stored in a [`Schedule`](crate::Schedule):
+//!
+//! - `charge` and `discharge`: [grid-side](#grid-side-and-cell-side) power held over each period, `n` entries each.
+//! - `energy`: [cell-side](#grid-side-and-cell-side) stored energy at each period boundary, `n + 1` entries.
+//!
+//! Power is a flow, so it belongs to an interval; stored energy is a stock, so it belongs to an instant.
+//! `n` intervals have `n + 1` boundaries: the start of each period plus the end of the last.
+//!
+//! ```text
+//! energy:     e0        e1        e2        e3
+//!             |---------|---------|---------|
+//! flows:        c0, d0    c1, d1    c2, d2
+//! ```
+//!
+//! Each period links its two boundaries through the [energy balance](#energy-balance).
+//! `e0` must equal the battery's initial energy, and the last entry is what the [terminal condition](#terminal-condition) checks.
+//!
+//! ## Energy balance
+//!
+//! How stored energy changes over period `t` of duration `Δ_t`: `e_{t+1} = e_t + η_c · c_t · Δ_t - d_t · Δ_t / η_d`.
+//!
+//! ## Terminal condition
+//!
+//! What the stored energy at the end of the horizon must satisfy, see [`Terminal`](crate::Terminal).
+//! The default requires ending with at least the initial energy, so a schedule cannot profit by selling energy it was given for free.
+//!
+//! ## Exclusive operation
+//!
+//! Forbidding charge and discharge in the same period.
+//! At negative prices an unconstrained optimiser can profit by doing both at once, burning energy through losses; exclusive operation rules that out.
+//!
+//! ## Equivalent full cycle
+//!
+//! [Cell-side](#grid-side-and-cell-side) discharged energy divided by [usable capacity](#usable-capacity).
+//! One full swing from `soc_min` to `soc_max` and back is exactly 1.0 cycle.
