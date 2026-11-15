@@ -1,5 +1,6 @@
 //! Validated battery parameters.
 
+use crate::ensure;
 use crate::units::{Energy, Power, Price};
 
 /// Raw battery parameters, validated by [`Battery::new`].
@@ -64,43 +65,13 @@ pub struct Battery {
 impl Battery {
     /// Validates `params`, returning the first rule they break.
     pub fn new(params: BatteryParams) -> Result<Self, BatteryError> {
-        let p = params;
-        for (name, value) in [
-            ("capacity", p.capacity.value()),
-            ("power", p.power.value()),
-            ("efficiency", p.efficiency),
-            ("soc_min", p.soc_min),
-            ("soc_max", p.soc_max),
-            ("soc_initial", p.soc_initial),
-            ("degradation_cost", p.degradation_cost.value()),
-        ] {
-            if !value.is_finite() {
-                return Err(BatteryError::NonFinite(name));
-            }
-        }
-        if p.capacity.value() <= 0.0 {
-            return Err(BatteryError::NonPositiveCapacity(p.capacity.value()));
-        }
-        if p.power.value() <= 0.0 {
-            return Err(BatteryError::NonPositivePower(p.power.value()));
-        }
-        if p.efficiency <= 0.0 || p.efficiency > 1.0 {
-            return Err(BatteryError::Efficiency(p.efficiency));
-        }
-        if p.soc_min < 0.0 || p.soc_min >= p.soc_max || p.soc_max > 1.0 {
-            return Err(BatteryError::SocBounds {
-                soc_min: p.soc_min,
-                soc_max: p.soc_max,
-            });
-        }
-        if p.soc_initial < p.soc_min || p.soc_initial > p.soc_max {
-            return Err(BatteryError::SocInitial(p.soc_initial));
-        }
-        if p.degradation_cost.value() < 0.0 {
-            return Err(BatteryError::NegativeDegradationCost(
-                p.degradation_cost.value(),
-            ));
-        }
+        all_finite(&params)?;
+        capacity_is_positive(params.capacity)?;
+        power_is_positive(params.power)?;
+        efficiency_is_in_unit_interval(params.efficiency)?;
+        soc_bounds_are_ordered_within_unit_interval(params.soc_min, params.soc_max)?;
+        soc_initial_is_within_bounds(&params)?;
+        degradation_cost_is_non_negative(params.degradation_cost)?;
         Ok(Self { params })
     }
 
@@ -128,6 +99,61 @@ impl Battery {
     pub fn energy_max(&self) -> Energy {
         self.params.capacity * self.params.soc_max
     }
+}
+
+fn all_finite(p: &BatteryParams) -> Result<(), BatteryError> {
+    [
+        ("capacity", p.capacity.value()),
+        ("power", p.power.value()),
+        ("efficiency", p.efficiency),
+        ("soc_min", p.soc_min),
+        ("soc_max", p.soc_max),
+        ("soc_initial", p.soc_initial),
+        ("degradation_cost", p.degradation_cost.value()),
+    ]
+    .into_iter()
+    .find(|(_, value)| !value.is_finite())
+    .map_or(Ok(()), |(name, _)| Err(BatteryError::NonFinite(name)))
+}
+
+fn capacity_is_positive(capacity: Energy) -> Result<(), BatteryError> {
+    ensure(capacity.value() > 0.0, || {
+        BatteryError::NonPositiveCapacity(capacity.value())
+    })
+}
+
+fn power_is_positive(power: Power) -> Result<(), BatteryError> {
+    ensure(power.value() > 0.0, || {
+        BatteryError::NonPositivePower(power.value())
+    })
+}
+
+fn efficiency_is_in_unit_interval(efficiency: f64) -> Result<(), BatteryError> {
+    ensure(efficiency > 0.0 && efficiency <= 1.0, || {
+        BatteryError::Efficiency(efficiency)
+    })
+}
+
+fn soc_bounds_are_ordered_within_unit_interval(
+    soc_min: f64,
+    soc_max: f64,
+) -> Result<(), BatteryError> {
+    ensure(
+        0.0 <= soc_min && soc_min < soc_max && soc_max <= 1.0,
+        || BatteryError::SocBounds { soc_min, soc_max },
+    )
+}
+
+fn soc_initial_is_within_bounds(p: &BatteryParams) -> Result<(), BatteryError> {
+    ensure((p.soc_min..=p.soc_max).contains(&p.soc_initial), || {
+        BatteryError::SocInitial(p.soc_initial)
+    })
+}
+
+fn degradation_cost_is_non_negative(cost: Price) -> Result<(), BatteryError> {
+    ensure(cost.value() >= 0.0, || {
+        BatteryError::NegativeDegradationCost(cost.value())
+    })
 }
 
 #[cfg(test)]

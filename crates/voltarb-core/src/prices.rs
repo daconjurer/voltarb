@@ -1,5 +1,6 @@
 //! Price series with per-period durations.
 
+use crate::ensure;
 use crate::units::{Duration, Price};
 
 /// Currency of a [`PriceSeries`]; never mixed within one run.
@@ -62,35 +63,10 @@ impl PriceSeries {
         durations: Vec<Duration>,
         currency: Currency,
     ) -> Result<Self, PriceError> {
-        if prices.is_empty() {
-            return Err(PriceError::Empty);
-        }
-        if prices.len() != durations.len() {
-            return Err(PriceError::LengthMismatch {
-                prices: prices.len(),
-                durations: durations.len(),
-            });
-        }
-        if let Some((index, p)) = prices
-            .iter()
-            .enumerate()
-            .find(|(_, p)| !p.value().is_finite())
-        {
-            return Err(PriceError::NonFinitePrice {
-                index,
-                value: p.value(),
-            });
-        }
-        if let Some((index, d)) = durations
-            .iter()
-            .enumerate()
-            .find(|(_, d)| !d.as_hours().is_finite() || d.as_hours() <= 0.0)
-        {
-            return Err(PriceError::InvalidDuration {
-                index,
-                value: d.as_hours(),
-            });
-        }
+        is_not_empty(&prices)?;
+        lengths_match(&prices, &durations)?;
+        prices_are_finite(&prices)?;
+        durations_are_finite_and_positive(&durations)?;
         Ok(Self {
             prices,
             durations,
@@ -112,6 +88,45 @@ impl PriceSeries {
     pub fn currency(&self) -> Currency {
         self.currency
     }
+}
+
+fn is_not_empty(prices: &[Price]) -> Result<(), PriceError> {
+    ensure(!prices.is_empty(), || PriceError::Empty)
+}
+
+fn lengths_match(prices: &[Price], durations: &[Duration]) -> Result<(), PriceError> {
+    ensure(prices.len() == durations.len(), || {
+        PriceError::LengthMismatch {
+            prices: prices.len(),
+            durations: durations.len(),
+        }
+    })
+}
+
+fn prices_are_finite(prices: &[Price]) -> Result<(), PriceError> {
+    prices
+        .iter()
+        .enumerate()
+        .find(|(_, p)| !p.value().is_finite())
+        .map_or(Ok(()), |(index, p)| {
+            Err(PriceError::NonFinitePrice {
+                index,
+                value: p.value(),
+            })
+        })
+}
+
+fn durations_are_finite_and_positive(durations: &[Duration]) -> Result<(), PriceError> {
+    durations
+        .iter()
+        .enumerate()
+        .find(|(_, d)| !(d.as_hours().is_finite() && d.as_hours() > 0.0))
+        .map_or(Ok(()), |(index, d)| {
+            Err(PriceError::InvalidDuration {
+                index,
+                value: d.as_hours(),
+            })
+        })
 }
 
 #[cfg(test)]
