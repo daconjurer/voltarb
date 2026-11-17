@@ -19,6 +19,7 @@
 //! let _ = Price::new(1.0) + 1.0;
 //! ```
 
+use std::iter::Sum;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 macro_rules! unit {
@@ -53,6 +54,28 @@ macro_rules! unit {
             type Output = Self;
             fn mul(self, rhs: f64) -> Self {
                 Self(self.0 * rhs)
+            }
+        }
+
+        /// Division by a dimensionless factor, such as an efficiency.
+        impl Div<f64> for $name {
+            type Output = Self;
+            fn div(self, rhs: f64) -> Self {
+                Self(self.0 / rhs)
+            }
+        }
+
+        /// The dimensionless ratio of two values in the same unit.
+        impl Div for $name {
+            type Output = f64;
+            fn div(self, rhs: Self) -> f64 {
+                self.0 / rhs.0
+            }
+        }
+
+        impl Sum for $name {
+            fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+                Self(iter.map(|x| x.0).sum())
             }
         }
     };
@@ -183,6 +206,13 @@ mod tests {
         assert_eq!(-Money::new(2.0), Money::new(-2.0));
         assert_eq!(Power::new(4.0) * 0.5, Power::new(2.0));
         assert!(Price::new(-1.0) < Price::new(0.0));
+        assert_eq!(Energy::new(3.0) / 2.0, Energy::new(1.5));
+        assert_eq!(
+            (Energy::new(3.0) / Energy::new(2.0)).to_bits(),
+            1.5_f64.to_bits()
+        );
+        let total: Money = [1.0, 2.5, -0.5].into_iter().map(Money::new).sum();
+        assert_eq!(total, Money::new(3.0));
     }
 
     #[test]

@@ -5,10 +5,12 @@
 pub mod battery;
 pub mod glossary;
 pub mod prices;
+pub mod schedule;
 pub mod units;
 
 pub use battery::{Battery, BatteryError, BatteryParams};
 pub use prices::{Currency, PriceError, PriceSeries};
+pub use schedule::{Constraints, Schedule, ScheduleError, ScheduleMetrics, Terminal, Violation};
 pub use units::{Duration, Energy, Money, Power, Price};
 
 /// Turns a rule into a `Result`: `Ok` when `holds`, otherwise the error from `violation`.
