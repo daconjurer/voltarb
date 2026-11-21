@@ -45,8 +45,10 @@ impl Default for LpOptions {
 
 /// Solves the battery model for an optimal schedule.
 ///
-/// With `exclusive`, the pure LP is solved first and returned when no period both charges and discharges;
-/// only otherwise is the MILP with one binary per period solved.
+/// With `exclusive`, the pure LP is solved first. Simultaneous flows at non-negative prices are netted out
+/// at no loss; a binary is then added in each period that still both charges and discharges, and the model
+/// is re-solved until none does. The result is exclusive and optimal for a relaxation of the full MILP,
+/// so it is optimal for the full MILP too, usually with only a few binaries.
 /// Every returned schedule passes [`Schedule::validate`] against `options.constraints` with [`VALIDATE_TOL`].
 pub fn optimise_lp(
     battery: &Battery,
@@ -56,27 +58,34 @@ pub fn optimise_lp(
     relaxed_first(battery, prices, options).map(|(schedule, _)| schedule)
 }
 
-/// [`optimise_lp`], also reporting whether the MILP ran.
+/// [`optimise_lp`], also reporting how many periods needed a binary.
 fn relaxed_first(
     battery: &Battery,
     prices: &PriceSeries,
     options: &LpOptions,
-) -> Result<(Schedule, bool), OptimiseError> {
+) -> Result<(Schedule, usize), OptimiseError> {
     check_options(prices, options)?;
-    let validate = |s: &Schedule| s.validate(battery, prices, &options.constraints, VALIDATE_TOL);
-    let relaxed = solve(battery, prices, options, false)?;
-    match validate(&relaxed) {
-        Ok(()) => Ok((relaxed, false)),
-        Err(v)
-            if options.constraints.exclusive
-                && v.iter()
-                    .all(|v| matches!(v, Violation::SimultaneousFlows { .. })) =>
-        {
-            let exclusive = solve(battery, prices, options, true)?;
-            validate(&exclusive).map_err(OptimiseError::Internal)?;
-            Ok((exclusive, true))
+    let mut binary = vec![false; prices.prices().len()];
+    loop {
+        let schedule = solve(battery, prices, options, &binary)?;
+        let violations =
+            match schedule.validate(battery, prices, &options.constraints, VALIDATE_TOL) {
+                Ok(()) => return Ok((schedule, binary.iter().filter(|&&b| b).count())),
+                Err(v) => v,
+            };
+        let mut added = false;
+        for v in &violations {
+            match *v {
+                Violation::SimultaneousFlows { period, .. } if !binary[period] => {
+                    binary[period] = true;
+                    added = true;
+                }
+                _ => return Err(OptimiseError::Internal(violations)),
+            }
         }
-        Err(v) => Err(OptimiseError::Internal(v)),
+        if !added {
+            return Err(OptimiseError::Internal(violations));
+        }
     }
 }
 
@@ -106,12 +115,12 @@ fn horizon(prices: &PriceSeries) -> Duration {
     prices.durations().iter().copied().sum()
 }
 
-/// Builds and solves the model, with one binary per period when `exclusive`.
+/// Builds and solves the model, with a binary forbidding simultaneous flows in each period marked in `binary`.
 fn solve(
     battery: &Battery,
     prices: &PriceSeries,
     options: &LpOptions,
-    exclusive: bool,
+    binary: &[bool],
 ) -> Result<Schedule, OptimiseError> {
     let n = prices.prices().len();
     let p_max = battery.params().power.value();
@@ -128,7 +137,10 @@ fn solve(
             .max(battery.energy_max().value()),
         n,
     );
-    let modes = exclusive.then(|| vars.add_vector(variable().binary(), n));
+    let modes: Vec<Option<Variable>> = binary
+        .iter()
+        .map(|&b| b.then(|| vars.add(variable().binary())))
+        .collect();
 
     let mut objective: Expression = (0..n)
         .map(|t| {
@@ -167,10 +179,10 @@ fn solve(
             cell_discharged <= budget * battery.usable_energy().value()
         ));
     }
-    if let Some(modes) = &modes {
-        for t in 0..n {
-            constraints.push(constraint!(charge[t] <= p_max * modes[t]));
-            constraints.push(constraint!(discharge[t] <= p_max - p_max * modes[t]));
+    for (t, mode) in modes.iter().enumerate() {
+        if let Some(u) = *mode {
+            constraints.push(constraint!(charge[t] <= p_max * u));
+            constraints.push(constraint!(discharge[t] <= p_max - p_max * u));
         }
     }
 
@@ -190,14 +202,37 @@ fn solve(
         .chain(values(&energy))
         .map(Energy::new)
         .collect();
+    let (mut charge, mut discharge) = (values(&charge), values(&discharge));
+    if options.constraints.exclusive {
+        net_out(battery, prices, &mut charge, &mut discharge);
+    }
     Schedule::new(
         battery,
         prices,
-        values(&charge).into_iter().map(Power::new).collect(),
-        values(&discharge).into_iter().map(Power::new).collect(),
+        charge.into_iter().map(Power::new).collect(),
+        discharge.into_iter().map(Power::new).collect(),
         energy,
     )
     .map_err(|e| OptimiseError::Solver(e.to_string()))
+}
+
+/// Removes simultaneous charge and discharge in every period with a non-negative price.
+///
+/// Cutting charge by `δ` and discharge by `δ · η_c · η_d` leaves stored energy unchanged
+/// and changes the objective by `p · δ · Δ · (1 - η_rt) + k · δ · η_c · Δ ≥ 0`, so it never loses money.
+fn net_out(battery: &Battery, prices: &PriceSeries, charge: &mut [f64], discharge: &mut [f64]) {
+    let round_trip = battery.eta_charge() * battery.eta_discharge();
+    for ((c, d), p) in charge
+        .iter_mut()
+        .zip(discharge.iter_mut())
+        .zip(prices.prices())
+    {
+        if p.value() >= 0.0 {
+            let delta = c.min(*d / round_trip).max(0.0);
+            *c -= delta;
+            *d = (*d - delta * round_trip).max(0.0);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -321,23 +356,27 @@ mod tests {
         )
     }
 
+    /// The full MILP, with a binary in every period.
+    fn full_milp(b: &Battery, p: &PriceSeries, o: &LpOptions) -> Schedule {
+        solve(b, p, o, &vec![true; p.prices().len()]).expect("solves")
+    }
+
     #[test]
     fn negative_prices_run_the_milp_when_exclusive() {
         let (b, p) = burn_case();
-        let (s, milp) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
-        assert!(milp);
+        let (s, binaries) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
+        assert_eq!(binaries, 1);
         assert!(s.charge()[0].value() < 1e-6 || s.discharge()[0].value() < 1e-6);
         assert_close(net(&s), 0.0);
-        let direct = solve(&b, &p, &LpOptions::default(), true).expect("solves");
-        assert_close(net(&s), net(&direct));
+        assert_close(net(&s), net(&full_milp(&b, &p, &LpOptions::default())));
 
         // Relaxed: charge 1 MW, discharge 0.81 MW, energy unchanged, earns 100 · 0.19.
         let relaxed = with(Constraints {
             exclusive: false,
             ..Constraints::default()
         });
-        let (s, milp) = relaxed_first(&b, &p, &relaxed).expect("solves");
-        assert!(!milp);
+        let (s, binaries) = relaxed_first(&b, &p, &relaxed).expect("solves");
+        assert_eq!(binaries, 0);
         assert_close(net(&s), 19.0);
     }
 
@@ -345,10 +384,41 @@ mod tests {
     fn non_negative_prices_skip_the_milp() {
         let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 1.0);
         let p = hourly(&[10.0, 50.0, 20.0, 60.0, 5.0, 40.0]);
-        let (s, milp) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
-        assert!(!milp);
-        let direct = solve(&b, &p, &LpOptions::default(), true).expect("solves");
-        assert_close(net(&s), net(&direct));
+        let (s, binaries) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
+        assert_eq!(binaries, 0);
+        assert_close(net(&s), net(&full_milp(&b, &p, &LpOptions::default())));
+    }
+
+    #[test]
+    fn zero_price_ties_are_netted_out() {
+        // Lossless and free to cycle: at a zero price, charging and discharging at once costs nothing,
+        // so the LP may return it; netting makes it exclusive without a binary.
+        let b = battery(2.0, 1.0, 1.0, (0.0, 1.0, 0.5), 0.0);
+        let p = hourly(&[0.0, 0.0, 10.0]);
+        let (s, binaries) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
+        assert_eq!(binaries, 0);
+        assert_close(net(&s), 10.0);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// Lazily added binaries reach the full MILP's optimum.
+        #[test]
+        fn lazy_binaries_match_the_full_milp(
+            efficiency in 0.5..=1.0_f64,
+            at in 0.0..=1.0_f64,
+            k in 0.0..20.0_f64,
+            prices in proptest::collection::vec(-200.0..100.0_f64, 1..16),
+        ) {
+            let b = battery(2.0, 1.0, efficiency, (0.1, 0.9, 0.1 + 0.8 * at), k);
+            let p = hourly(&prices);
+            let o = LpOptions::default();
+            let lazy = net(&optimise(&b, &p, &o));
+            let full = net(&full_milp(&b, &p, &o));
+            let tol = o.mip_rel_gap * lazy.abs().max(full.abs()).max(1.0) + 1e-6;
+            proptest::prop_assert!((lazy - full).abs() <= tol, "{lazy} vs {full}");
+        }
     }
 
     fn terminal(t: Terminal) -> LpOptions {

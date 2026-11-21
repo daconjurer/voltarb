@@ -9,7 +9,7 @@ use voltarb_core::{
 
 /// 365 days of 48 half-hours: daily morning and evening peaks, a winter premium,
 /// seeded noise, and summer middays negative enough that the relaxed LP burns energy,
-/// so the exclusive solve runs the full MILP.
+/// so the exclusive solve needs binaries.
 fn synthetic_year() -> PriceSeries {
     let mut seed: u64 = 0x5eed;
     let mut noise = move || {
@@ -49,7 +49,8 @@ fn year_solves_validates_and_is_fast() {
     let prices = synthetic_year();
     let mut margins = Vec::new();
 
-    // Measured on an Apple M-series laptop (2026-11-21): about 0.3 s relaxed, 3.3 s exclusive (MILP).
+    // Measured on an Apple M-series laptop (2026-11-21): about 0.3 s relaxed, 2.1 s exclusive
+    // (four solves, ending with binaries in 138 of the 17,520 periods).
     // The budgets leave about 10x for slower CI runners and only catch pathological slowdowns.
     for (exclusive, budget) in [(false, 5), (true, 30)] {
         let options = LpOptions {
@@ -73,6 +74,6 @@ fn year_solves_validates_and_is_fast() {
         margins.push(schedule.metrics().net_margin().value());
         assert!(elapsed < WallTime::from_secs(budget), "took {elapsed:?}");
     }
-    // The MILP ran: forbidding simultaneous flows cost something.
+    // Binaries were needed: forbidding simultaneous flows cost something.
     assert!(margins[1] < margins[0] - 1.0, "{margins:?}");
 }
