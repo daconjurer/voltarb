@@ -1,0 +1,492 @@
+//! LP / MILP optimiser backed by HiGHS through `good_lp`.
+//!
+//! For period `t` of length `Δ_t`, with grid-side charge `c_t`, discharge `d_t` and cell-side energy `e_t`:
+//!
+//! - `0 ≤ c_t ≤ P`, `0 ≤ d_t ≤ P`
+//! - `e_{t+1} = e_t + η_c · c_t · Δ_t - d_t · Δ_t / η_d`, `e_0` fixed
+//! - `soc_min · E ≤ e_t ≤ soc_max · E`
+//! - the [terminal condition](crate::glossary#terminal-condition) on `e_T`
+//! - with a [cycle cap](crate::glossary#cycle-cap): `Σ d_t · Δ_t / η_d ≤ budget · usable E`
+//! - when [exclusive](crate::glossary#exclusive-operation): a binary `u_t` with `c_t ≤ P · u_t`, `d_t ≤ P · (1 - u_t)`
+//!
+//! and the objective is to maximise `Σ p_t · (d_t - c_t) · Δ_t - k · d_t · Δ_t / η_d`, plus `v · e_T` under [`Terminal::Value`].
+
+use good_lp::{
+    Expression, ProblemVariables, ResolutionError, Solution, SolverModel, Variable, constraint,
+    highs, variable,
+};
+
+use crate::OptimiseError;
+use crate::battery::Battery;
+use crate::prices::PriceSeries;
+use crate::schedule::{Constraints, Schedule, Terminal, Violation};
+use crate::units::{Duration, Energy, Power};
+
+/// Relative tolerance every returned schedule is validated with, see [`Schedule::validate`].
+pub const VALIDATE_TOL: f64 = 1e-6;
+
+/// Options for [`optimise_lp`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LpOptions {
+    /// Terminal condition, exclusive operation and cycle cap.
+    pub constraints: Constraints,
+    /// HiGHS relative MIP gap, always set explicitly; must be finite and `> 0`.
+    pub mip_rel_gap: f64,
+}
+
+impl Default for LpOptions {
+    fn default() -> Self {
+        Self {
+            constraints: Constraints::default(),
+            mip_rel_gap: 1e-6,
+        }
+    }
+}
+
+/// Solves the battery model for an optimal schedule.
+///
+/// With `exclusive`, the pure LP is solved first and returned when no period both charges and discharges;
+/// only otherwise is the MILP with one binary per period solved.
+/// Every returned schedule passes [`Schedule::validate`] against `options.constraints` with [`VALIDATE_TOL`].
+pub fn optimise_lp(
+    battery: &Battery,
+    prices: &PriceSeries,
+    options: &LpOptions,
+) -> Result<Schedule, OptimiseError> {
+    relaxed_first(battery, prices, options).map(|(schedule, _)| schedule)
+}
+
+/// [`optimise_lp`], also reporting whether the MILP ran.
+fn relaxed_first(
+    battery: &Battery,
+    prices: &PriceSeries,
+    options: &LpOptions,
+) -> Result<(Schedule, bool), OptimiseError> {
+    check_options(prices, options)?;
+    let validate = |s: &Schedule| s.validate(battery, prices, &options.constraints, VALIDATE_TOL);
+    let relaxed = solve(battery, prices, options, false)?;
+    match validate(&relaxed) {
+        Ok(()) => Ok((relaxed, false)),
+        Err(v)
+            if options.constraints.exclusive
+                && v.iter()
+                    .all(|v| matches!(v, Violation::SimultaneousFlows { .. })) =>
+        {
+            let exclusive = solve(battery, prices, options, true)?;
+            validate(&exclusive).map_err(OptimiseError::Internal)?;
+            Ok((exclusive, true))
+        }
+        Err(v) => Err(OptimiseError::Internal(v)),
+    }
+}
+
+fn check_options(prices: &PriceSeries, options: &LpOptions) -> Result<(), OptimiseError> {
+    let gap = options.mip_rel_gap;
+    if !(gap.is_finite() && gap > 0.0) {
+        return Err(OptimiseError::InvalidMipGap(gap));
+    }
+    let terminal = options.constraints.terminal;
+    let finite = match terminal {
+        Terminal::AtLeastInitial => true,
+        Terminal::Value(v) => v.value().is_finite(),
+        Terminal::Exact(e) => e.value().is_finite(),
+    };
+    if !finite {
+        return Err(OptimiseError::InvalidTerminal(terminal));
+    }
+    if let Some(cap) = options.constraints.cycle_cap
+        && cap.budget(horizon(prices)).is_none()
+    {
+        return Err(OptimiseError::InvalidCycleCap(cap));
+    }
+    Ok(())
+}
+
+fn horizon(prices: &PriceSeries) -> Duration {
+    prices.durations().iter().copied().sum()
+}
+
+/// Builds and solves the model, with one binary per period when `exclusive`.
+fn solve(
+    battery: &Battery,
+    prices: &PriceSeries,
+    options: &LpOptions,
+    exclusive: bool,
+) -> Result<Schedule, OptimiseError> {
+    let n = prices.prices().len();
+    let p_max = battery.params().power.value();
+    let (eta_c, eta_d) = (battery.eta_charge(), battery.eta_discharge());
+    let k = battery.params().degradation_cost.value();
+    let dts: Vec<f64> = prices.durations().iter().map(|d| d.as_hours()).collect();
+
+    let mut vars = ProblemVariables::new();
+    let charge = vars.add_vector(variable().min(0.0).max(p_max), n);
+    let discharge = vars.add_vector(variable().min(0.0).max(p_max), n);
+    let energy = vars.add_vector(
+        variable()
+            .min(battery.energy_min().value())
+            .max(battery.energy_max().value()),
+        n,
+    );
+    let modes = exclusive.then(|| vars.add_vector(variable().binary(), n));
+
+    let mut objective: Expression = (0..n)
+        .map(|t| {
+            let p = prices.prices()[t].value();
+            (p - k / eta_d) * dts[t] * discharge[t] - p * dts[t] * charge[t]
+        })
+        .sum();
+    let last = energy[n - 1];
+    if let Terminal::Value(v) = options.constraints.terminal {
+        objective += v.value() * last;
+    }
+
+    let mut constraints = Vec::with_capacity(2 * n + 2);
+    let e0 = battery.energy_initial().value();
+    for t in 0..n {
+        let before: Expression = if t == 0 {
+            e0.into()
+        } else {
+            energy[t - 1].into()
+        };
+        constraints.push(constraint!(
+            energy[t] == before + eta_c * dts[t] * charge[t] - dts[t] / eta_d * discharge[t]
+        ));
+    }
+    match options.constraints.terminal {
+        Terminal::AtLeastInitial => constraints.push(constraint!(last >= e0)),
+        Terminal::Exact(target) => constraints.push(constraint!(last == target.value())),
+        Terminal::Value(_) => {}
+    }
+    if let Some(cap) = options.constraints.cycle_cap {
+        let budget = cap
+            .budget(horizon(prices))
+            .ok_or(OptimiseError::InvalidCycleCap(cap))?;
+        let cell_discharged: Expression = (0..n).map(|t| dts[t] / eta_d * discharge[t]).sum();
+        constraints.push(constraint!(
+            cell_discharged <= budget * battery.usable_energy().value()
+        ));
+    }
+    if let Some(modes) = &modes {
+        for t in 0..n {
+            constraints.push(constraint!(charge[t] <= p_max * modes[t]));
+            constraints.push(constraint!(discharge[t] <= p_max - p_max * modes[t]));
+        }
+    }
+
+    let solution = vars
+        .maximise(objective)
+        .using(highs)
+        .set_option("mip_rel_gap", options.mip_rel_gap)
+        .with_all(constraints)
+        .solve()
+        .map_err(|e| match e {
+            ResolutionError::Infeasible => OptimiseError::Infeasible,
+            other => OptimiseError::Solver(other.to_string()),
+        })?;
+
+    let values = |vs: &[Variable]| -> Vec<f64> { vs.iter().map(|&v| solution.value(v)).collect() };
+    let energy = std::iter::once(e0)
+        .chain(values(&energy))
+        .map(Energy::new)
+        .collect();
+    Schedule::new(
+        battery,
+        prices,
+        values(&charge).into_iter().map(Power::new).collect(),
+        values(&discharge).into_iter().map(Power::new).collect(),
+        energy,
+    )
+    .map_err(|e| OptimiseError::Solver(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::battery::BatteryParams;
+    use crate::prices::Currency;
+    use crate::schedule::CycleCap;
+    use crate::units::Price;
+
+    /// `capacity` MWh, `power` MW, SoC window `[soc_min, soc_max]`, starting at `soc_initial`.
+    fn battery(
+        capacity: f64,
+        power: f64,
+        efficiency: f64,
+        (soc_min, soc_max, soc_initial): (f64, f64, f64),
+        degradation_cost: f64,
+    ) -> Battery {
+        Battery::new(BatteryParams {
+            capacity: Energy::new(capacity),
+            power: Power::new(power),
+            efficiency,
+            soc_min,
+            soc_max,
+            soc_initial,
+            degradation_cost: Price::new(degradation_cost),
+        })
+        .expect("valid battery")
+    }
+
+    fn series(prices: &[f64], hours: &[f64]) -> PriceSeries {
+        PriceSeries::new(
+            prices.iter().copied().map(Price::new).collect(),
+            hours.iter().copied().map(Duration::from_hours).collect(),
+            Currency::Gbp,
+        )
+        .expect("valid prices")
+    }
+
+    fn hourly(prices: &[f64]) -> PriceSeries {
+        series(prices, &vec![1.0; prices.len()])
+    }
+
+    fn with(constraints: Constraints) -> LpOptions {
+        LpOptions {
+            constraints,
+            ..LpOptions::default()
+        }
+    }
+
+    fn optimise(b: &Battery, p: &PriceSeries, o: &LpOptions) -> Schedule {
+        optimise_lp(b, p, o).expect("solves")
+    }
+
+    /// Objectives agree within the MIP gap, plus solver feasibility noise.
+    fn assert_close(a: f64, b: f64) {
+        let tol = LpOptions::default().mip_rel_gap * a.abs().max(b.abs()).max(1.0) + 1e-6;
+        assert!((a - b).abs() <= tol, "{a} vs {b}");
+    }
+
+    fn net(s: &Schedule) -> f64 {
+        s.metrics().net_margin().value()
+    }
+
+    #[test]
+    fn flat_prices_stay_idle() {
+        let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 0.0);
+        let s = optimise(&b, &hourly(&[30.0; 4]), &LpOptions::default());
+        assert_close(s.metrics().gross_margin.value(), 0.0);
+        assert_close(s.metrics().cycles, 0.0);
+    }
+
+    #[test]
+    fn two_period_spread() {
+        let p = hourly(&[10.0, 50.0]);
+        // Lossless: buys min(P · Δ, usable E) = 1 MWh and sells it.
+        let lossless = battery(2.0, 1.0, 1.0, (0.0, 1.0, 0.0), 0.0);
+        let s = optimise(&lossless, &p, &LpOptions::default());
+        assert_close(s.metrics().gross_margin.value(), 40.0);
+        // 81% round trip: 1 MWh bought stores 0.9 and sells 0.81.
+        let lossy = battery(2.0, 1.0, 0.81, (0.0, 1.0, 0.0), 0.0);
+        let s = optimise(&lossy, &p, &LpOptions::default());
+        assert_close(s.metrics().gross_margin.value(), 50.0 * 0.81 - 10.0);
+        assert_close(s.metrics().energy_sold.value(), 0.81);
+    }
+
+    #[test]
+    fn below_break_even_stays_idle() {
+        // Break-even k is (50 · 0.81 - 10) / η_c = 30.5 / 0.9 ≈ 33.9.
+        let p = hourly(&[10.0, 50.0]);
+        let idle = optimise(
+            &battery(2.0, 1.0, 0.81, (0.0, 1.0, 0.0), 34.0),
+            &p,
+            &LpOptions::default(),
+        );
+        assert_close(idle.metrics().cycles, 0.0);
+        let trades = optimise(
+            &battery(2.0, 1.0, 0.81, (0.0, 1.0, 0.0), 33.0),
+            &p,
+            &LpOptions::default(),
+        );
+        assert!(trades.metrics().cycles > 0.1);
+    }
+
+    #[test]
+    fn one_full_swing_is_one_cycle() {
+        // Usable 1.6 MWh, power high enough to swing it in one period.
+        let b = battery(2.0, 10.0, 0.81, (0.1, 0.9, 0.1), 2.0);
+        let s = optimise(&b, &hourly(&[10.0, 50.0]), &LpOptions::default());
+        let m = s.metrics();
+        assert_close(m.cycles, 1.0);
+        assert_close(m.degradation.value(), 2.0 * 1.6);
+        assert_close(m.energy_sold.value(), 1.6 * 0.9);
+    }
+
+    /// Full at a negative price: the only profit is burning energy through losses.
+    fn burn_case() -> (Battery, PriceSeries) {
+        (
+            battery(2.0, 1.0, 0.81, (0.0, 1.0, 1.0), 0.0),
+            hourly(&[-100.0]),
+        )
+    }
+
+    #[test]
+    fn negative_prices_run_the_milp_when_exclusive() {
+        let (b, p) = burn_case();
+        let (s, milp) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
+        assert!(milp);
+        assert!(s.charge()[0].value() < 1e-6 || s.discharge()[0].value() < 1e-6);
+        assert_close(net(&s), 0.0);
+        let direct = solve(&b, &p, &LpOptions::default(), true).expect("solves");
+        assert_close(net(&s), net(&direct));
+
+        // Relaxed: charge 1 MW, discharge 0.81 MW, energy unchanged, earns 100 · 0.19.
+        let relaxed = with(Constraints {
+            exclusive: false,
+            ..Constraints::default()
+        });
+        let (s, milp) = relaxed_first(&b, &p, &relaxed).expect("solves");
+        assert!(!milp);
+        assert_close(net(&s), 19.0);
+    }
+
+    #[test]
+    fn non_negative_prices_skip_the_milp() {
+        let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 1.0);
+        let p = hourly(&[10.0, 50.0, 20.0, 60.0, 5.0, 40.0]);
+        let (s, milp) = relaxed_first(&b, &p, &LpOptions::default()).expect("solves");
+        assert!(!milp);
+        let direct = solve(&b, &p, &LpOptions::default(), true).expect("solves");
+        assert_close(net(&s), net(&direct));
+    }
+
+    fn terminal(t: Terminal) -> LpOptions {
+        with(Constraints {
+            terminal: t,
+            ..Constraints::default()
+        })
+    }
+
+    fn last(s: &Schedule) -> f64 {
+        s.energy()[s.energy().len() - 1].value()
+    }
+
+    #[test]
+    fn terminal_conditions() {
+        // Expensive first, so selling the initial energy is tempting.
+        let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 0.0);
+        let falling = hourly(&[50.0, 10.0]);
+        let s = optimise(&b, &falling, &LpOptions::default());
+        assert!(last(&s) >= 1.0 - 1e-6);
+        let s = optimise(&b, &falling, &terminal(Terminal::Exact(Energy::new(1.5))));
+        assert_close(last(&s), 1.5);
+    }
+
+    #[test]
+    fn terminal_value() {
+        let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 0.0);
+        let p = hourly(&[10.0, 50.0]);
+        // Worth less than any sale (10 · 0.9 at the cheapest): sells down to soc_min.
+        for v in [0.0, 5.0] {
+            let s = optimise(&b, &p, &terminal(Terminal::Value(Price::new(v))));
+            assert_close(last(&s), 0.2);
+        }
+        // Worth more than any sale (50 · 0.9): ends full.
+        let s = optimise(&b, &p, &terminal(Terminal::Value(Price::new(100.0))));
+        assert_close(last(&s), 1.8);
+    }
+
+    #[test]
+    fn mixed_resolution() {
+        // An hour then 15 minutes: 1 MW sells only 0.25 MWh, so it buys only 0.25 MWh.
+        let b = battery(10.0, 1.0, 1.0, (0.0, 1.0, 0.0), 0.0);
+        let s = optimise(
+            &b,
+            &series(&[10.0, 50.0], &[1.0, 0.25]),
+            &LpOptions::default(),
+        );
+        assert_close(s.energy()[1].value(), 0.25);
+        assert_close(s.metrics().gross_margin.value(), 10.0);
+    }
+
+    /// A day of four 6 h periods: a strong cycle (10 to 100) and a weak one (40 to 60).
+    fn two_cycles() -> (Battery, Vec<f64>) {
+        (
+            battery(1.0, 10.0, 1.0, (0.0, 1.0, 0.0), 0.0),
+            vec![10.0, 100.0, 40.0, 60.0],
+        )
+    }
+
+    fn capped(cap: CycleCap) -> LpOptions {
+        with(Constraints {
+            cycle_cap: Some(cap),
+            ..Constraints::default()
+        })
+    }
+
+    #[test]
+    fn cycle_cap_takes_the_strong_cycle() {
+        let (b, prices) = two_cycles();
+        let p = series(&prices, &[6.0; 4]);
+        assert_close(net(&optimise(&b, &p, &LpOptions::default())), 110.0);
+        let s = optimise(&b, &p, &capped(CycleCap::PerDay(1.0)));
+        assert_close(s.metrics().cycles, 1.0);
+        assert_close(net(&s), 90.0);
+        // A slack cap changes nothing.
+        assert_close(
+            net(&optimise(&b, &p, &capped(CycleCap::PerDay(5.0)))),
+            110.0,
+        );
+    }
+
+    #[test]
+    fn cycle_cap_is_pro_rata() {
+        let (b, prices) = two_cycles();
+        let p = series(&prices.repeat(2), &[6.0; 8]);
+        let per_day = optimise(&b, &p, &capped(CycleCap::PerDay(1.0)));
+        let total = optimise(&b, &p, &capped(CycleCap::Total(2.0)));
+        assert_close(per_day.metrics().cycles, 2.0);
+        assert_close(net(&per_day), 180.0);
+        assert_close(net(&per_day), net(&total));
+    }
+
+    #[test]
+    fn zero_cycle_cap_stays_idle() {
+        let (b, prices) = two_cycles();
+        let s = optimise(
+            &b,
+            &series(&prices, &[6.0; 4]),
+            &capped(CycleCap::Total(0.0)),
+        );
+        assert_close(s.metrics().cycles, 0.0);
+        assert_close(net(&s), 0.0);
+    }
+
+    #[test]
+    fn rejects_invalid_options() {
+        let b = battery(2.0, 1.0, 0.81, (0.1, 0.9, 0.5), 0.0);
+        let p = hourly(&[10.0, 50.0]);
+        let err = |o: LpOptions| optimise_lp(&b, &p, &o).expect_err("rejected");
+        for gap in [0.0, -1e-6, f64::INFINITY] {
+            let o = LpOptions {
+                mip_rel_gap: gap,
+                ..LpOptions::default()
+            };
+            assert_eq!(err(o), OptimiseError::InvalidMipGap(gap));
+        }
+        assert!(matches!(
+            err(LpOptions {
+                mip_rel_gap: f64::NAN,
+                ..LpOptions::default()
+            }),
+            OptimiseError::InvalidMipGap(_)
+        ));
+        for t in [
+            Terminal::Value(Price::new(f64::INFINITY)),
+            Terminal::Exact(Energy::new(f64::NEG_INFINITY)),
+        ] {
+            assert_eq!(err(terminal(t)), OptimiseError::InvalidTerminal(t));
+        }
+        for cap in [CycleCap::PerDay(0.0), CycleCap::Total(-1.0)] {
+            assert_eq!(err(capped(cap)), OptimiseError::InvalidCycleCap(cap));
+        }
+        // Unreachable in two hours at 1 MW, and outside the SoC window.
+        for target in [0.0, 1.8 + 1.0] {
+            assert_eq!(
+                err(terminal(Terminal::Exact(Energy::new(target)))),
+                OptimiseError::Infeasible
+            );
+        }
+    }
+}
