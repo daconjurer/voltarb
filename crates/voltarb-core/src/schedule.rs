@@ -4,7 +4,7 @@ use crate::battery::Battery;
 use crate::prices::PriceSeries;
 use std::ops::{Add, Sub};
 
-use crate::units::{Energy, Money, Power, Price};
+use crate::units::{Duration, Energy, Money, Power, Price};
 
 /// What the stored energy at the end of the horizon must satisfy.
 ///
@@ -20,6 +20,28 @@ pub enum Terminal {
     Exact(Energy),
 }
 
+/// A warranty limit on [equivalent full cycles](crate::glossary#equivalent-full-cycle), see [cycle cap](crate::glossary#cycle-cap).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CycleCap {
+    /// At most this many cycles per 24 h, averaged over the whole series; must be finite and above zero.
+    PerDay(f64),
+    /// At most this many cycles over the whole series; must be finite and at least zero.
+    Total(f64),
+}
+
+impl CycleCap {
+    /// The cycles allowed over a series lasting `horizon`, or `None` when the cap is invalid.
+    pub fn budget(self, horizon: Duration) -> Option<f64> {
+        match self {
+            Self::PerDay(n) if n.is_finite() && n > 0.0 => {
+                Some(n * (horizon / Duration::from_hours(24.0)))
+            }
+            Self::Total(n) if n.is_finite() && n >= 0.0 => Some(n),
+            _ => None,
+        }
+    }
+}
+
 /// The operating rules a schedule must follow beyond the battery's physics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Constraints {
@@ -27,6 +49,8 @@ pub struct Constraints {
     pub terminal: Terminal,
     /// Forbid charge and discharge in the same period, see [exclusive operation](crate::glossary#exclusive-operation).
     pub exclusive: bool,
+    /// Optional warranty limit on cycles; `None` means no limit.
+    pub cycle_cap: Option<CycleCap>,
 }
 
 impl Default for Constraints {
@@ -34,6 +58,7 @@ impl Default for Constraints {
         Self {
             terminal: Terminal::AtLeastInitial,
             exclusive: true,
+            cycle_cap: None,
         }
     }
 }
@@ -140,13 +165,27 @@ pub enum Violation {
         /// Discharge power in the period.
         discharge: Power,
     },
+    /// The cycle cap is invalid: `PerDay` not above zero, `Total` below zero, or either not finite.
+    #[error("invalid cycle cap {cap:?}")]
+    InvalidCycleCap {
+        /// The invalid cap.
+        cap: CycleCap,
+    },
+    /// The schedule uses more equivalent full cycles than the cycle cap allows over the series.
+    #[error("schedule uses {cycles} cycles, the cycle cap allows {budget}")]
+    CycleCapExceeded {
+        /// Equivalent full cycles the schedule uses.
+        cycles: f64,
+        /// Equivalent full cycles the cap allows over the series.
+        budget: f64,
+    },
 }
 
 /// Summary figures of a trajectory, computed once by [`Schedule::new`] so they always match it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScheduleMetrics {
-    /// Gross trading revenue, `Σ p_t · (d_t - c_t) · Δ_t`.
-    pub revenue: Money,
+    /// [Gross margin](crate::glossary#gross-margin), `Σ p_t · (d_t - c_t) · Δ_t`, already net of the cost of charging.
+    pub gross_margin: Money,
     /// [Degradation cost](crate::glossary#degradation-cost) of cell-side discharged energy.
     pub degradation: Money,
     /// Grid-side discharged energy, `Σ d_t · Δ_t`.
@@ -170,22 +209,22 @@ impl ScheduleMetrics {
                 .zip(prices.durations())
                 .zip(charge.iter().zip(discharge))
         };
-        let revenue = periods()
+        let gross_margin = periods()
             .map(|((&p, &dt), (&c, &d))| (d - c) * dt * p)
             .sum();
         let energy_sold: Energy = periods().map(|((_, &dt), (_, &d))| d * dt).sum();
         let cell_discharged = energy_sold / battery.eta_discharge();
         Self {
-            revenue,
+            gross_margin,
             degradation: cell_discharged * battery.params().degradation_cost,
             energy_sold,
             cycles: cell_discharged / battery.usable_energy(),
         }
     }
 
-    /// Revenue after degradation cost.
-    pub fn net_revenue(&self) -> Money {
-        self.revenue - self.degradation
+    /// [Net margin](crate::glossary#net-margin): gross margin minus degradation cost.
+    pub fn net_margin(&self) -> Money {
+        self.gross_margin - self.degradation
     }
 }
 
@@ -251,14 +290,15 @@ impl Schedule {
         &self.energy
     }
 
-    /// Revenue, degradation, traded volume and cycles.
+    /// Gross margin, degradation, traded volume and cycles.
     pub fn metrics(&self) -> &ScheduleMetrics {
         &self.metrics
     }
 
     /// Checks every physical invariant and constraint, returning all violations found.
     ///
-    /// `tol` is relative: power checks allow `tol · power rating`, energy checks `tol · capacity`.
+    /// `tol` is relative: power checks allow `tol · power rating`, energy checks `tol · capacity`,
+    /// and the cycle cap `tol · max(budget, 1)` cycles.
     /// Non-finite values always violate their bound.
     pub fn validate(
         &self,
@@ -292,6 +332,14 @@ impl Schedule {
                 no_simultaneous_flows(&self.charge, &self.discharge, tol_power)
                     .filter(|_| constraints.exclusive),
             )
+            .chain(constraints.cycle_cap.and_then(|cap| {
+                within_cycle_cap(
+                    self.metrics.cycles,
+                    cap,
+                    prices.durations().iter().copied().sum(),
+                    tol,
+                )
+            }))
             .collect();
         if violations.is_empty() {
             Ok(())
@@ -430,6 +478,15 @@ fn no_simultaneous_flows<'a>(
         })
 }
 
+fn within_cycle_cap(cycles: f64, cap: CycleCap, horizon: Duration, tol: f64) -> Option<Violation> {
+    let Some(budget) = cap.budget(horizon) else {
+        return Some(Violation::InvalidCycleCap { cap });
+    };
+    // Written as "holds" so NaN fails it; the floor of one cycle keeps a zero budget from demanding exact zero.
+    let holds = cycles <= budget + tol * budget.max(1.0);
+    (!holds).then_some(Violation::CycleCapExceeded { cycles, budget })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,13 +560,13 @@ mod tests {
     fn metrics_match_hand_calculation() {
         let m = *buy_low_sell_high().metrics();
         // -10 · 1 + 50 · 0.81
-        assert!(approx(m.revenue.value(), 30.5));
+        assert!(approx(m.gross_margin.value(), 30.5));
         assert!(approx(m.energy_sold.value(), 0.81));
         // Cell side: 0.81 / 0.9 = 0.9 MWh, at 2 per MWh.
         assert!(approx(m.degradation.value(), 1.8));
         // 0.9 MWh over 1.8 MWh usable.
         assert!(approx(m.cycles, 0.5));
-        assert!(approx(m.net_revenue().value(), 28.7));
+        assert!(approx(m.net_margin().value(), 28.7));
     }
 
     #[test]
@@ -696,5 +753,72 @@ mod tests {
         };
         s.validate(&battery(), &prices(), &relaxed, TOL)
             .expect("allowed when not exclusive");
+    }
+
+    fn capped(cap: CycleCap) -> Constraints {
+        Constraints {
+            cycle_cap: Some(cap),
+            ..Constraints::default()
+        }
+    }
+
+    #[test]
+    fn cycle_cap_exceeded() {
+        // 0.5 cycles against a budget of 0.4.
+        let v = violations(&buy_low_sell_high(), capped(CycleCap::Total(0.4)));
+        assert_eq!(v.len(), 1);
+        assert!(matches!(
+            v[0],
+            Violation::CycleCapExceeded { cycles, budget } if approx(cycles, 0.5) && approx(budget, 0.4)
+        ));
+    }
+
+    #[test]
+    fn cycle_cap_at_the_limit_passes() {
+        let s = buy_low_sell_high();
+        s.validate(&battery(), &prices(), &capped(CycleCap::Total(0.5)), TOL)
+            .expect("exactly at the cap");
+        // The series lasts 2 h, so 6 cycles per day allows 6 · 2 / 24 = 0.5 cycles.
+        s.validate(&battery(), &prices(), &capped(CycleCap::PerDay(6.0)), TOL)
+            .expect("exactly at the pro rata cap");
+        let v = violations(&s, capped(CycleCap::PerDay(5.9)));
+        assert!(matches!(v[..], [Violation::CycleCapExceeded { .. }]));
+    }
+
+    #[test]
+    fn zero_cycle_cap_allows_only_rounding() {
+        schedule([0.0, 0.0], [0.0, 0.0])
+            .validate(&battery(), &prices(), &capped(CycleCap::Total(0.0)), TOL)
+            .expect("idle schedule uses no cycles");
+        let v = violations(&buy_low_sell_high(), capped(CycleCap::Total(0.0)));
+        assert!(matches!(v[..], [Violation::CycleCapExceeded { .. }]));
+    }
+
+    #[test]
+    fn invalid_cycle_cap() {
+        for cap in [
+            CycleCap::PerDay(0.0),
+            CycleCap::PerDay(-1.0),
+            CycleCap::PerDay(f64::INFINITY),
+            CycleCap::PerDay(f64::NAN),
+            CycleCap::Total(-0.1),
+            CycleCap::Total(f64::INFINITY),
+            CycleCap::Total(f64::NAN),
+        ] {
+            let v = violations(&buy_low_sell_high(), capped(cap));
+            assert!(
+                matches!(v[..], [Violation::InvalidCycleCap { .. }]),
+                "{cap:?} gave {v:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cycle_budget() {
+        let day = Duration::from_hours(24.0);
+        assert_eq!(CycleCap::PerDay(1.5).budget(day * 2.0), Some(3.0));
+        assert_eq!(CycleCap::Total(2.0).budget(day), Some(2.0));
+        assert_eq!(CycleCap::Total(0.0).budget(day), Some(0.0));
+        assert_eq!(CycleCap::PerDay(0.0).budget(day), None);
     }
 }

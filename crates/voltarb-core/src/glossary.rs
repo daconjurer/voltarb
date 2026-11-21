@@ -94,3 +94,19 @@
 //!
 //! [Cell-side](#grid-side-and-cell-side) discharged energy divided by [usable capacity](#usable-capacity).
 //! One full swing from `soc_min` to `soc_max` and back is exactly 1.0 cycle.
+//!
+//! ## Cycle cap
+//!
+//! A warranty limit on [equivalent full cycles](#equivalent-full-cycle), see [`CycleCap`](crate::CycleCap).
+//! Warranties state it as an average (commonly about 1.5 cycles per day) or a lifetime total, so cycles may bunch within a series as long as the total stays within budget.
+//! It is a hard limit; the [degradation cost](#degradation-cost) still prices each cycle inside it.
+//!
+//! ## Gross margin
+//!
+//! Money from trading, `Σ p_t · (d_t - c_t) · Δ_t`: sales minus the cost of the energy bought to charge, so losses are already paid for.
+//! It is not revenue in the receipts sense, which would count sales only.
+//!
+//! ## Net margin
+//!
+//! [Gross margin](#gross-margin) minus [degradation cost](#degradation-cost).
+//! Fees, auxiliary load and other operating costs are not modelled.
