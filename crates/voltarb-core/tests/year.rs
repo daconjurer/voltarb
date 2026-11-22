@@ -69,6 +69,8 @@ fn year_solves_validates_and_is_fast() {
     };
     let (relaxed, relaxed_time) = solve(false);
     let (exclusive, exclusive_time) = solve(true);
+    // Before the asserts, so a failing run still reports its numbers.
+    write_job_summary(relaxed, relaxed_time, exclusive, exclusive_time);
     assert!(exclusive > 0.0);
     // Binaries were needed: forbidding simultaneous flows cost something.
     assert!(exclusive < relaxed - 1.0, "{exclusive} vs {relaxed}");
@@ -85,4 +87,33 @@ fn year_solves_validates_and_is_fast() {
         exclusive_time < relaxed_time * 25,
         "exclusive took {exclusive_time:?}, relaxed {relaxed_time:?}"
     );
+}
+
+/// Appends the timings to the GitHub Actions job summary; does nothing outside CI.
+fn write_job_summary(
+    relaxed: f64,
+    relaxed_time: WallTime,
+    exclusive: f64,
+    exclusive_time: WallTime,
+) {
+    let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") else {
+        return;
+    };
+    let ratio = exclusive_time.as_secs_f64() / relaxed_time.as_secs_f64();
+    let summary = format!(
+        "### Synthetic year solve ({os}, {cpus} logical CPUs)\n\n\
+         | Mode | Time | Net margin |\n\
+         |---|---:|---:|\n\
+         | relaxed | {relaxed_time:.2?} | {relaxed:.0} |\n\
+         | exclusive | {exclusive_time:.2?} ({ratio:.1}x relaxed) | {exclusive:.0} |\n\n",
+        os = std::env::consts::OS,
+        cpus = std::thread::available_parallelism().map_or(0, |n| n.get()),
+    );
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(summary.as_bytes()))
+        .expect("job summary is writable");
 }
