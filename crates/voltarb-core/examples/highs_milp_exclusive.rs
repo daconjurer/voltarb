@@ -143,6 +143,7 @@ fn part_2_a_day() {
         capacity: Energy::new(CAPACITY_MWH),
         power: Power::new(POWER_MW),
         efficiency: ETA * ETA,
+        charge_efficiency: None,
         soc_min: 0.0,
         soc_max: 1.0,
         soc_initial: 0.5,

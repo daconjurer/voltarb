@@ -21,6 +21,7 @@
 //!     capacity: Energy::new(1.0),
 //!     power: Power::new(1.0),
 //!     efficiency: 0.81,
+//!     charge_efficiency: None,
 //!     soc_min: 0.0,
 //!     soc_max: 1.0,
 //!     soc_initial: 0.0,

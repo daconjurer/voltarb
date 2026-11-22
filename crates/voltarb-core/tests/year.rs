@@ -40,6 +40,7 @@ fn year_solves_validates_and_is_fast() {
         capacity: Energy::new(100.0),
         power: Power::new(50.0),
         efficiency: 0.88,
+        charge_efficiency: None,
         soc_min: 0.05,
         soc_max: 0.95,
         soc_initial: 0.5,

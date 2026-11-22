@@ -8,10 +8,16 @@ use crate::units::{Energy, Power, Price};
 pub struct BatteryParams {
     /// Nameplate [capacity](crate::glossary#capacity), `> 0`.
     pub capacity: Energy,
-    /// [Power rating](crate::glossary#power-rating) for both charge and discharge, `> 0`.
+    /// [Power rating](crate::glossary#power-rating) for both charge and discharge, `> 0`: the PCS
+    /// rating at the grid connection.
     pub power: Power,
-    /// [Round-trip efficiency](crate::glossary#round-trip-efficiency) in `(0, 1]`.
+    /// [Round-trip efficiency](crate::glossary#round-trip-efficiency) in `(0, 1]`: AC to AC at the
+    /// grid connection, so it includes PCS losses.
     pub efficiency: f64,
+    /// Charge efficiency `η_c` in `[efficiency, 1]`; `None` splits `efficiency` evenly.
+    /// The discharge efficiency is derived as `efficiency / η_c`, see
+    /// [round-trip efficiency](crate::glossary#round-trip-efficiency).
+    pub charge_efficiency: Option<f64>,
     /// Lower [SoC](crate::glossary#soc) bound, `0 <= soc_min < soc_max`.
     pub soc_min: f64,
     /// Upper [SoC](crate::glossary#soc) bound, `soc_min < soc_max <= 1`.
@@ -37,6 +43,10 @@ pub enum BatteryError {
     /// Round-trip efficiency is outside `(0, 1]`.
     #[error("efficiency must be in (0, 1], got {0}")]
     Efficiency(f64),
+    /// Charge efficiency is outside `[efficiency, 1]`, which would put the discharge efficiency
+    /// outside `(0, 1]`.
+    #[error("charge_efficiency must be in [efficiency, 1], got {0}")]
+    ChargeEfficiency(f64),
     /// SoC bounds violate `0 <= soc_min < soc_max <= 1`.
     #[error(
         "SoC bounds must satisfy 0 <= soc_min < soc_max <= 1, got soc_min={soc_min}, soc_max={soc_max}"
@@ -69,6 +79,7 @@ impl Battery {
         capacity_is_positive(params.capacity)?;
         power_is_positive(params.power)?;
         efficiency_is_in_unit_interval(params.efficiency)?;
+        charge_efficiency_is_within_efficiency_and_one(&params)?;
         soc_bounds_are_ordered_within_unit_interval(params.soc_min, params.soc_max)?;
         soc_initial_is_within_bounds(&params)?;
         degradation_cost_is_non_negative(params.degradation_cost)?;
@@ -80,14 +91,20 @@ impl Battery {
         &self.params
     }
 
-    /// Charge efficiency `η_c = √η_rt`, see [round-trip efficiency](crate::glossary#round-trip-efficiency).
+    /// Charge efficiency `η_c`: `charge_efficiency` when set, otherwise `√η_rt`.
+    ///
+    /// See [round-trip efficiency](crate::glossary#round-trip-efficiency).
     pub fn eta_charge(&self) -> f64 {
-        self.params.efficiency.sqrt()
+        self.params
+            .charge_efficiency
+            .unwrap_or_else(|| self.params.efficiency.sqrt())
     }
 
-    /// Discharge efficiency `η_d = √η_rt`, see [round-trip efficiency](crate::glossary#round-trip-efficiency).
+    /// Discharge efficiency `η_d = η_rt / η_c`, so `η_c · η_d = η_rt` always holds.
+    ///
+    /// See [round-trip efficiency](crate::glossary#round-trip-efficiency).
     pub fn eta_discharge(&self) -> f64 {
-        self.params.efficiency.sqrt()
+        self.params.efficiency / self.eta_charge()
     }
 
     /// Lowest allowed stored energy, `soc_min · capacity`.
@@ -116,6 +133,7 @@ fn all_finite(p: &BatteryParams) -> Result<(), BatteryError> {
         ("capacity", p.capacity.value()),
         ("power", p.power.value()),
         ("efficiency", p.efficiency),
+        ("charge_efficiency", p.charge_efficiency.unwrap_or(1.0)),
         ("soc_min", p.soc_min),
         ("soc_max", p.soc_max),
         ("soc_initial", p.soc_initial),
@@ -141,6 +159,14 @@ fn power_is_positive(power: Power) -> Result<(), BatteryError> {
 fn efficiency_is_in_unit_interval(efficiency: f64) -> Result<(), BatteryError> {
     ensure(efficiency > 0.0 && efficiency <= 1.0, || {
         BatteryError::Efficiency(efficiency)
+    })
+}
+
+fn charge_efficiency_is_within_efficiency_and_one(p: &BatteryParams) -> Result<(), BatteryError> {
+    p.charge_efficiency.map_or(Ok(()), |eta_c| {
+        ensure((p.efficiency..=1.0).contains(&eta_c), || {
+            BatteryError::ChargeEfficiency(eta_c)
+        })
     })
 }
 
@@ -175,6 +201,7 @@ mod tests {
             capacity: Energy::new(2.0),
             power: Power::new(1.0),
             efficiency: 0.81,
+            charge_efficiency: None,
             soc_min: 0.1,
             soc_max: 0.9,
             soc_initial: 0.5,
@@ -197,6 +224,27 @@ mod tests {
         assert!((b.energy_max().value() - 1.8).abs() < 1e-12);
         assert!((b.energy_initial().value() - 1.0).abs() < 1e-12);
         assert!((b.usable_energy().value() - 1.6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn charge_efficiency_sets_the_split() {
+        let with = |eta_c| {
+            Battery::new(BatteryParams {
+                charge_efficiency: eta_c,
+                ..params()
+            })
+            .expect("valid params")
+        };
+        let even = with(None);
+        assert!((even.eta_charge() - 0.9).abs() < 1e-12);
+        assert!((even.eta_discharge() - 0.9).abs() < 1e-12);
+        let skewed = with(Some(0.95));
+        assert!((skewed.eta_charge() - 0.95).abs() < 1e-12);
+        assert!((skewed.eta_discharge() - 0.81 / 0.95).abs() < 1e-12);
+        let all_on_charge = with(Some(0.81));
+        assert!((all_on_charge.eta_discharge() - 1.0).abs() < 1e-12);
+        let lossless_charge = with(Some(1.0));
+        assert!((lossless_charge.eta_discharge() - 0.81).abs() < 1e-12);
     }
 
     #[test]
@@ -223,6 +271,10 @@ mod tests {
         assert_eq!(
             err(|p| p.efficiency = f64::NAN),
             BatteryError::NonFinite("efficiency")
+        );
+        assert_eq!(
+            err(|p| p.charge_efficiency = Some(f64::NAN)),
+            BatteryError::NonFinite("charge_efficiency")
         );
         assert_eq!(
             err(|p| p.soc_min = f64::NAN),
@@ -254,6 +306,14 @@ mod tests {
         );
         assert_eq!(err(|p| p.efficiency = 0.0), BatteryError::Efficiency(0.0));
         assert_eq!(err(|p| p.efficiency = 1.1), BatteryError::Efficiency(1.1));
+        assert_eq!(
+            err(|p| p.charge_efficiency = Some(0.8)),
+            BatteryError::ChargeEfficiency(0.8)
+        );
+        assert_eq!(
+            err(|p| p.charge_efficiency = Some(1.01)),
+            BatteryError::ChargeEfficiency(1.01)
+        );
         for (soc_min, soc_max) in [(-0.1, 0.9), (0.5, 0.5), (0.6, 0.4), (0.1, 1.1)] {
             assert_eq!(
                 err(|p| {

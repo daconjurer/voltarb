@@ -12,16 +12,19 @@ fn battery_params() -> impl Strategy<Value = BatteryParams> {
         0.5..10.0_f64,
         0.1..5.0_f64,
         0.5..=1.0_f64,
+        prop::option::of(0.0..=1.0_f64),
         0.0..0.4_f64,
         0.6..=1.0_f64,
         0.0..=1.0_f64,
         0.0..20.0_f64,
     )
         .prop_map(
-            |(capacity, power, efficiency, soc_min, soc_max, at, k)| BatteryParams {
+            |(capacity, power, efficiency, split, soc_min, soc_max, at, k)| BatteryParams {
                 capacity: Energy::new(capacity),
                 power: Power::new(power),
                 efficiency,
+                // `None` splits evenly; otherwise anywhere in `[efficiency, 1]`.
+                charge_efficiency: split.map(|s| efficiency + s * (1.0 - efficiency)),
                 soc_min,
                 soc_max,
                 soc_initial: soc_min + at * (soc_max - soc_min),
