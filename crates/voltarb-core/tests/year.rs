@@ -47,12 +47,7 @@ fn year_solves_validates_and_is_fast() {
     })
     .expect("valid battery");
     let prices = synthetic_year();
-    let mut margins = Vec::new();
-
-    // Measured on an Apple M-series laptop (2026-11-21): about 0.3 s relaxed, 2.1 s exclusive
-    // (four solves, ending with binaries in 138 of the 17,520 periods).
-    // The budgets leave about 10x for slower CI runners and only catch pathological slowdowns.
-    for (exclusive, budget) in [(false, 5), (true, 30)] {
+    let solve = |exclusive| {
         let options = LpOptions {
             constraints: Constraints {
                 exclusive,
@@ -70,10 +65,24 @@ fn year_solves_validates_and_is_fast() {
         schedule
             .validate(&battery, &prices, &options.constraints, VALIDATE_TOL)
             .expect("valid schedule");
-        assert!(schedule.metrics().net_margin().value() > 0.0);
-        margins.push(schedule.metrics().net_margin().value());
-        assert!(elapsed < WallTime::from_secs(budget), "took {elapsed:?}");
-    }
+        (schedule.metrics().net_margin().value(), elapsed)
+    };
+    let (relaxed, relaxed_time) = solve(false);
+    let (exclusive, exclusive_time) = solve(true);
+    assert!(exclusive > 0.0);
     // Binaries were needed: forbidding simultaneous flows cost something.
-    assert!(margins[1] < margins[0] - 1.0, "{margins:?}");
+    assert!(exclusive < relaxed - 1.0, "{exclusive} vs {relaxed}");
+
+    // Single-threaded on an Apple M-series laptop (2026-11-22): 0.2 s relaxed, 1.25 s exclusive.
+    // A 1-core Windows CI runner does the same solver work about 10x slower, so the exclusive
+    // solve is bounded relative to the relaxed one on the same machine, which catches a MILP
+    // blow-up on any runner; the absolute bound only catches a pathological LP.
+    assert!(
+        relaxed_time < WallTime::from_secs(10),
+        "relaxed took {relaxed_time:?}"
+    );
+    assert!(
+        exclusive_time < relaxed_time * 25,
+        "exclusive took {exclusive_time:?}, relaxed {relaxed_time:?}"
+    );
 }

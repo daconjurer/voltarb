@@ -45,10 +45,9 @@ impl Default for LpOptions {
 
 /// Solves the battery model for an optimal schedule.
 ///
-/// With `exclusive`, the pure LP is solved first. Simultaneous flows at non-negative prices are netted out
-/// at no loss; a binary is then added in each period that still both charges and discharges, and the model
-/// is re-solved until none does. The result is exclusive and optimal for a relaxation of the full MILP,
-/// so it is optimal for the full MILP too, usually with only a few binaries.
+/// With `exclusive`, the pure LP is solved first, and simultaneous flows at non-negative prices are netted
+/// out at no loss. Only if a negative-price period still both charges and discharges is the MILP solved,
+/// with a binary in each negative-price period: netting makes binaries elsewhere unnecessary.
 /// Every returned schedule passes [`Schedule::validate`] against `options.constraints` with [`VALIDATE_TOL`].
 pub fn optimise_lp(
     battery: &Battery,
@@ -58,34 +57,33 @@ pub fn optimise_lp(
     relaxed_first(battery, prices, options).map(|(schedule, _)| schedule)
 }
 
-/// [`optimise_lp`], also reporting how many periods needed a binary.
+/// [`optimise_lp`], also reporting how many binaries the solve needed.
 fn relaxed_first(
     battery: &Battery,
     prices: &PriceSeries,
     options: &LpOptions,
 ) -> Result<(Schedule, usize), OptimiseError> {
     check_options(prices, options)?;
-    let mut binary = vec![false; prices.prices().len()];
-    loop {
-        let schedule = solve(battery, prices, options, &binary)?;
-        let violations =
-            match schedule.validate(battery, prices, &options.constraints, VALIDATE_TOL) {
-                Ok(()) => return Ok((schedule, binary.iter().filter(|&&b| b).count())),
-                Err(v) => v,
-            };
-        let mut added = false;
-        for v in &violations {
-            match *v {
-                Violation::SimultaneousFlows { period, .. } if !binary[period] => {
-                    binary[period] = true;
-                    added = true;
-                }
-                _ => return Err(OptimiseError::Internal(violations)),
-            }
+    let validate = |s: &Schedule| s.validate(battery, prices, &options.constraints, VALIDATE_TOL);
+    let relaxed = solve(
+        battery,
+        prices,
+        options,
+        &vec![false; prices.prices().len()],
+    )?;
+    match validate(&relaxed) {
+        Ok(()) => Ok((relaxed, 0)),
+        Err(v)
+            if options.constraints.exclusive
+                && v.iter()
+                    .all(|v| matches!(v, Violation::SimultaneousFlows { .. })) =>
+        {
+            let binary: Vec<bool> = prices.prices().iter().map(|p| p.value() < 0.0).collect();
+            let exclusive = solve(battery, prices, options, &binary)?;
+            validate(&exclusive).map_err(OptimiseError::Internal)?;
+            Ok((exclusive, binary.iter().filter(|&&b| b).count()))
         }
-        if !added {
-            return Err(OptimiseError::Internal(violations));
-        }
+        Err(v) => Err(OptimiseError::Internal(v)),
     }
 }
 
@@ -403,9 +401,9 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
 
-        /// Lazily added binaries reach the full MILP's optimum.
+        /// Binaries in negative-price periods only reach the full MILP's optimum.
         #[test]
-        fn lazy_binaries_match_the_full_milp(
+        fn negative_price_binaries_match_the_full_milp(
             efficiency in 0.5..=1.0_f64,
             at in 0.0..=1.0_f64,
             k in 0.0..20.0_f64,
@@ -414,10 +412,10 @@ mod tests {
             let b = battery(2.0, 1.0, efficiency, (0.1, 0.9, 0.1 + 0.8 * at), k);
             let p = hourly(&prices);
             let o = LpOptions::default();
-            let lazy = net(&optimise(&b, &p, &o));
+            let partial = net(&optimise(&b, &p, &o));
             let full = net(&full_milp(&b, &p, &o));
-            let tol = o.mip_rel_gap * lazy.abs().max(full.abs()).max(1.0) + 1e-6;
-            proptest::prop_assert!((lazy - full).abs() <= tol, "{lazy} vs {full}");
+            let tol = o.mip_rel_gap * partial.abs().max(full.abs()).max(1.0) + 1e-6;
+            proptest::prop_assert!((partial - full).abs() <= tol, "{partial} vs {full}");
         }
     }
 

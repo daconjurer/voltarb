@@ -17,7 +17,3 @@ dbg_macro = "warn"
 float_cmp = "warn"
 todo = "warn"
 unwrap_used = "warn"
-
-# HiGHS is built by CMake, which mirrors the profile: build it optimised even in dev and test.
-[profile.dev.package.highs-sys]
-opt-level = 3
