@@ -58,6 +58,26 @@ pub struct PriceSeries {
 
 impl PriceSeries {
     /// Validates and builds a series, returning the first problem found.
+    ///
+    /// An hourly period followed by two quarter-hours, then a rejected price:
+    ///
+    /// ```
+    /// use voltarb_core::{Currency, Duration, Price, PriceError, PriceSeries};
+    ///
+    /// let prices = vec![Price::new(55.0), Price::new(-3.5), Price::new(12.0)];
+    /// let durations = vec![
+    ///     Duration::from_minutes(60.0),
+    ///     Duration::from_minutes(15.0),
+    ///     Duration::from_minutes(15.0),
+    /// ];
+    /// assert!(PriceSeries::new(prices, durations.clone(), Currency::Eur).is_ok());
+    ///
+    /// let bad = vec![Price::new(55.0), Price::new(f64::NAN), Price::new(12.0)];
+    /// assert!(matches!(
+    ///     PriceSeries::new(bad, durations, Currency::Eur),
+    ///     Err(PriceError::NonFinitePrice { index: 1, .. })
+    /// ));
+    /// ```
     pub fn new(
         prices: Vec<Price>,
         durations: Vec<Duration>,

@@ -31,6 +31,18 @@ pub enum CycleCap {
 
 impl CycleCap {
     /// The cycles allowed over a series lasting `horizon`, or `None` when the cap is invalid.
+    ///
+    /// `PerDay` is pro rata, so cycles may bunch on some days as long as the series total fits:
+    ///
+    /// ```
+    /// use voltarb_core::{CycleCap, Duration};
+    ///
+    /// let two_days = Duration::from_hours(48.0);
+    /// assert_eq!(CycleCap::PerDay(1.5).budget(two_days), Some(3.0));
+    /// assert_eq!(CycleCap::PerDay(1.5).budget(Duration::from_hours(12.0)), Some(0.75));
+    /// assert_eq!(CycleCap::Total(2.0).budget(two_days), Some(2.0));
+    /// assert_eq!(CycleCap::PerDay(0.0).budget(two_days), None);
+    /// ```
     pub fn budget(self, horizon: Duration) -> Option<f64> {
         match self {
             Self::PerDay(n) if n.is_finite() && n > 0.0 => {
@@ -186,11 +198,13 @@ pub enum Violation {
 pub struct ScheduleMetrics {
     /// [Gross margin](crate::glossary#gross-margin), `Σ p_t · (d_t - c_t) · Δ_t`, already net of the cost of charging.
     pub gross_margin: Money,
-    /// [Degradation cost](crate::glossary#degradation-cost) of cell-side discharged energy.
+    /// [Degradation cost](crate::glossary#degradation-cost), `k · Σ d_t · Δ_t / η_d`: charged per MWh
+    /// discharged from the cells, and non-negative.
     pub degradation: Money,
-    /// Grid-side discharged energy, `Σ d_t · Δ_t`.
+    /// Grid-side discharged energy, `Σ d_t · Δ_t`: what was delivered, `η_d` times the cell-side energy.
     pub energy_sold: Energy,
-    /// [Equivalent full cycles](crate::glossary#equivalent-full-cycle).
+    /// [Equivalent full cycles](crate::glossary#equivalent-full-cycle), `Σ d_t · Δ_t / η_d / usable E`:
+    /// cell side, so losses do not make a full swing count as less than 1.0.
     pub cycles: f64,
 }
 
@@ -300,6 +314,61 @@ impl Schedule {
     /// `tol` is relative: power checks allow `tol · power rating`, energy checks `tol · capacity`,
     /// and the cycle cap `tol · max(budget, 1)` cycles.
     /// Non-finite values always violate their bound.
+    ///
+    /// A hand-built schedule for a lossless battery, one hour at -10: charging earns money, and
+    /// charging and discharging at once is only allowed when operation is not exclusive.
+    ///
+    /// ```
+    /// use voltarb_core::{
+    ///     Battery, BatteryParams, Constraints, Currency, Duration, Energy, Money, Power, Price,
+    ///     PriceSeries, Schedule, Violation,
+    /// };
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let battery = Battery::new(BatteryParams {
+    ///     capacity: Energy::new(1.0),
+    ///     power: Power::new(1.0),
+    ///     efficiency: 1.0,
+    ///     soc_min: 0.0,
+    ///     soc_max: 1.0,
+    ///     soc_initial: 0.0,
+    ///     degradation_cost: Price::new(0.0),
+    /// })?;
+    /// let prices = PriceSeries::new(
+    ///     vec![Price::new(-10.0)],
+    ///     vec![Duration::from_hours(1.0)],
+    ///     Currency::Eur,
+    /// )?;
+    /// let mw = Power::new;
+    /// let mwh = Energy::new;
+    ///
+    /// let charge = Schedule::new(
+    ///     &battery,
+    ///     &prices,
+    ///     vec![mw(1.0)],
+    ///     vec![mw(0.0)],
+    ///     vec![mwh(0.0), mwh(1.0)],
+    /// )?;
+    /// assert_eq!(charge.metrics().gross_margin, Money::new(10.0));
+    /// assert!(charge.validate(&battery, &prices, &Constraints::default(), 1e-6).is_ok());
+    ///
+    /// let both = Schedule::new(
+    ///     &battery,
+    ///     &prices,
+    ///     vec![mw(1.0)],
+    ///     vec![mw(1.0)],
+    ///     vec![mwh(0.0), mwh(0.0)],
+    /// )?;
+    /// let violations = both
+    ///     .validate(&battery, &prices, &Constraints::default(), 1e-6)
+    ///     .unwrap_err();
+    /// assert!(matches!(violations[..], [Violation::SimultaneousFlows { period: 0, .. }]));
+    ///
+    /// let relaxed = Constraints { exclusive: false, ..Constraints::default() };
+    /// assert!(both.validate(&battery, &prices, &relaxed, 1e-6).is_ok());
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn validate(
         &self,
         battery: &Battery,
