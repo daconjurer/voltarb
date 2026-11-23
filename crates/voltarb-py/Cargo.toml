@@ -5,5 +5,15 @@ edition.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+# The bindings are tested from Python; a Rust test harness would have to link libpython.
+test = false
+doctest = false
+
+[dependencies]
+pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
+
 [lints]
 workspace = true

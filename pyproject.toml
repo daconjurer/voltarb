@@ -1,0 +1,34 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "voltarb"
+description = "Battery arbitrage optimiser"
+requires-python = ">=3.13"
+dynamic = ["version"]
+
+[dependency-groups]
+dev = ["maturin>=1.16.0", "pytest>=9.2.0", "ruff>=0.17.6"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "voltarb._core"
+manifest-path = "crates/voltarb-py/Cargo.toml"
+
+[tool.uv]
+# Rebuild the extension on `uv sync` / `uv run` whenever the Rust sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/*.rs" },
+    { file = "crates/**/Cargo.toml" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+# The planning submodule is private and has its own conventions.
+extend-exclude = ["planning"]

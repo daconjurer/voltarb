@@ -26,6 +26,10 @@ jobs:
       RUSTDOCFLAGS: -D warnings
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          # pyo3's build script needs an interpreter at least as new as the abi3 floor.
+          python-version: "3.13"
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps --locked
 
@@ -37,6 +41,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v7
+        with:
+          # pyo3's build script needs an interpreter at least as new as the abi3 floor.
+          python-version: "3.13"
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10
+      - uses: Swatinem/rust-cache@v2
+      # Builds the extension with maturin and installs it alongside the dev group.
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pytest
