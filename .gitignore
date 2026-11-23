@@ -1,2 +1,6 @@
 docs/internal/
 /target/
+/.venv/
+__pycache__/
+/python/voltarb/*.so
+/python/voltarb/*.pyd
