@@ -17,6 +17,10 @@ pub struct BatteryParams {
     /// Charge efficiency `η_c` in `[efficiency, 1]`; `None` splits `efficiency` evenly.
     /// The discharge efficiency is derived as `efficiency / η_c`, see
     /// [round-trip efficiency](crate::glossary#round-trip-efficiency).
+    ///
+    /// Capacity and the SoC bounds are cell side. If `capacity` is quoted as energy delivered at
+    /// the grid connection, set `charge_efficiency = efficiency`: all losses then fall on charge,
+    /// `η_d = 1`, and a full swing delivers exactly the usable capacity.
     pub charge_efficiency: Option<f64>,
     /// Lower [SoC](crate::glossary#soc) bound, `0 <= soc_min < soc_max`.
     pub soc_min: f64,
