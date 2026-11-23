@@ -34,7 +34,13 @@
 //! ## Round-trip efficiency
 //!
 //! The fraction of energy bought from the grid that can be sold back to it after a full charge and discharge, `η_rt` in `(0, 1]`.
-//! It is split evenly into a charge efficiency `η_c` and a discharge efficiency `η_d`, so `η_c = η_d = √η_rt`.
+//! It is measured AC to AC at the grid connection, so it includes the power conversion system's losses.
+//! It splits into a charge efficiency `η_c` and a discharge efficiency `η_d` with `η_c · η_d = η_rt`.
+//! By default the split is even, `η_c = η_d = √η_rt`.
+//! Setting `charge_efficiency` overrides `η_c`, anywhere in `[η_rt, 1]`, and `η_d = η_rt / η_c` follows.
+//!
+//! The split does not change round-trip losses, but it does change grid-side volumes, because SoC bounds and cycles are cell side.
+//! For a battery with 88% round-trip efficiency and 90 MWh usable, one full swing delivers about 84.4 MWh with the even split and 90 MWh with all losses on charge (`charge_efficiency = 0.88`).
 //!
 //! ## Grid side and cell side
 //!

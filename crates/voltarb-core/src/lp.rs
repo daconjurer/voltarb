@@ -253,6 +253,7 @@ mod tests {
             capacity: Energy::new(capacity),
             power: Power::new(power),
             efficiency,
+            charge_efficiency: None,
             soc_min,
             soc_max,
             soc_initial,
@@ -346,6 +347,23 @@ mod tests {
         assert_close(m.energy_sold.value(), 1.6 * 0.9);
     }
 
+    /// The split of losses decides how much one usable swing delivers to the grid, not the cycles.
+    #[test]
+    fn charge_efficiency_moves_losses_to_the_charge_leg() {
+        // Reference battery: 100 MWh, 88% round trip, 5-95% SoC, so 90 MWh usable.
+        let even = battery(100.0, 200.0, 0.88, (0.05, 0.95, 0.05), 0.0);
+        let all_on_charge = Battery::new(BatteryParams {
+            charge_efficiency: Some(0.88),
+            ..*even.params()
+        })
+        .expect("valid battery");
+        for (b, sold) in [(even, 90.0 * 0.88_f64.sqrt()), (all_on_charge, 90.0)] {
+            let m = *optimise(&b, &hourly(&[10.0, 50.0]), &LpOptions::default()).metrics();
+            assert_close(m.cycles, 1.0);
+            assert_close(m.energy_sold.value(), sold);
+        }
+    }
+
     /// Full at a negative price: the only profit is burning energy through losses.
     fn burn_case() -> (Battery, PriceSeries) {
         (
@@ -405,11 +423,17 @@ mod tests {
         #[test]
         fn negative_price_binaries_match_the_full_milp(
             efficiency in 0.5..=1.0_f64,
+            split in proptest::option::of(0.0..=1.0_f64),
             at in 0.0..=1.0_f64,
             k in 0.0..20.0_f64,
             prices in proptest::collection::vec(-200.0..100.0_f64, 1..16),
         ) {
             let b = battery(2.0, 1.0, efficiency, (0.1, 0.9, 0.1 + 0.8 * at), k);
+            let b = Battery::new(BatteryParams {
+                charge_efficiency: split.map(|s| efficiency + s * (1.0 - efficiency)),
+                ..*b.params()
+            })
+            .expect("charge efficiency within [efficiency, 1]");
             let p = hourly(&prices);
             let o = LpOptions::default();
             let partial = net(&optimise(&b, &p, &o));
