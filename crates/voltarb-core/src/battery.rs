@@ -160,12 +160,16 @@ fn power_is_positive(power: Power) -> Result<(), BatteryError> {
     })
 }
 
+/// Above 1 the battery would create energy, and the optimiser would cycle it forever; at 0 every
+/// discharge would divide by zero.
 fn efficiency_is_in_unit_interval(efficiency: f64) -> Result<(), BatteryError> {
     ensure(efficiency > 0.0 && efficiency <= 1.0, || {
         BatteryError::Efficiency(efficiency)
     })
 }
 
+/// Charging cannot store more than was bought, so `η_c ≤ 1`. Below `efficiency`, the derived
+/// `η_d = efficiency / η_c` would exceed 1 and discharging would deliver more than leaves the cells.
 fn charge_efficiency_is_within_efficiency_and_one(p: &BatteryParams) -> Result<(), BatteryError> {
     p.charge_efficiency.map_or(Ok(()), |eta_c| {
         ensure((p.efficiency..=1.0).contains(&eta_c), || {
@@ -174,6 +178,7 @@ fn charge_efficiency_is_within_efficiency_and_one(p: &BatteryParams) -> Result<(
     })
 }
 
+/// Strictly ordered so usable capacity is above zero: cycles divide by it.
 fn soc_bounds_are_ordered_within_unit_interval(
     soc_min: f64,
     soc_max: f64,
@@ -184,12 +189,15 @@ fn soc_bounds_are_ordered_within_unit_interval(
     )
 }
 
+/// Every schedule starts at this energy, so outside the bounds none would be feasible.
 fn soc_initial_is_within_bounds(p: &BatteryParams) -> Result<(), BatteryError> {
     ensure((p.soc_min..=p.soc_max).contains(&p.soc_initial), || {
         BatteryError::SocInitial(p.soc_initial)
     })
 }
 
+/// A negative cost would pay the battery to cycle, so the optimiser would discharge for its own
+/// sake, even at a loss on prices.
 fn degradation_cost_is_non_negative(cost: Price) -> Result<(), BatteryError> {
     ensure(cost.value() >= 0.0, || {
         BatteryError::NegativeDegradationCost(cost.value())
