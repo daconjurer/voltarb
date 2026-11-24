@@ -21,6 +21,7 @@ def test_margins_match_rust(case: dict) -> None:
         battery,
         np.array(case["prices"]),
         np.array(case["durations_h"]),
+        currency="GBP",
         cycle_cap=case["cycle_cap"],
     )
     for key in ("gross_margin", "net_margin"):

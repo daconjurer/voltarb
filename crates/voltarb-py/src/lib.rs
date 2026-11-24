@@ -109,6 +109,17 @@ impl Schedule {
     }
 }
 
+/// The currency label of the prices: `"EUR"` or `"GBP"`.
+fn parse_currency(code: &str) -> PyResult<Currency> {
+    match code {
+        "EUR" => Ok(Currency::Eur),
+        "GBP" => Ok(Currency::Gbp),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown currency {code:?}, expected \"EUR\" or \"GBP\""
+        ))),
+    }
+}
+
 /// The terminal condition: at most one of a value per MWh left or an exact final energy.
 fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
     match (value, exact_mwh) {
@@ -123,13 +134,14 @@ fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
 
 /// Optimises `battery` over prices given per period, with each period's duration in hours.
 ///
+/// `currency` labels the prices, `"EUR"` or `"GBP"`; money in the result is in the same currency.
 /// With neither terminal argument the battery must end with at least its initial energy.
 /// `cycle_cap` is a limit in equivalent full cycles per day, averaged over the series.
 /// The solve runs with the GIL released.
 #[pyfunction]
 #[pyo3(signature = (
-    battery, prices, durations_h, *, method = "lp", exclusive = true, terminal_value = None,
-    terminal_exact_mwh = None, cycle_cap = None, mip_rel_gap = 1e-6,
+    battery, prices, durations_h, *, currency, method = "lp", exclusive = true,
+    terminal_value = None, terminal_exact_mwh = None, cycle_cap = None, mip_rel_gap = 1e-6,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn optimise_arrays(
@@ -137,6 +149,7 @@ fn optimise_arrays(
     battery: &Battery,
     prices: PyReadonlyArray1<'_, f64>,
     durations_h: PyReadonlyArray1<'_, f64>,
+    currency: &str,
     method: &str,
     exclusive: bool,
     terminal_value: Option<f64>,
@@ -157,8 +170,7 @@ fn optimise_arrays(
             .copied()
             .map(Duration::from_hours)
             .collect(),
-        // Money stays a plain number in Python; the facade keeps the currency label.
-        Currency::Eur,
+        parse_currency(currency)?,
     )
     .map_err(value_error)?;
     let method = Method::Lp(LpOptions {

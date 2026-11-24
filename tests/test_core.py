@@ -1,6 +1,8 @@
 """The `_core` boundary: arrays in and out, and each Rust error type mapped to a Python one."""
 
 import math
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -21,7 +23,10 @@ HOURLY = np.ones(2)
 
 def solve(prices: list[float], **options: object) -> _core.Schedule:
     return _core.optimise_arrays(
-        _core.Battery(**BATTERY), np.array(prices), np.ones(len(prices)), **options
+        _core.Battery(**BATTERY),
+        np.array(prices),
+        np.ones(len(prices)),
+        **({"currency": "EUR"} | options),
     )
 
 
@@ -45,7 +50,11 @@ def test_terminal_and_exclusive_options() -> None:
     # A full battery at a negative price burns energy only when operation is not exclusive.
     full = dict(BATTERY, soc_initial=1.0)
     burn = _core.optimise_arrays(
-        _core.Battery(**full), np.array([-50.0]), np.ones(1), exclusive=False
+        _core.Battery(**full),
+        np.array([-50.0]),
+        np.ones(1),
+        currency="EUR",
+        exclusive=False,
     )
     assert burn.charge_mw[0] > 0 and burn.discharge_mw[0] > 0
 
@@ -73,7 +82,10 @@ def test_price_error_is_value_error(
 ) -> None:
     with pytest.raises(ValueError):
         _core.optimise_arrays(
-            _core.Battery(**BATTERY), np.array(prices), np.array(durations)
+            _core.Battery(**BATTERY),
+            np.array(prices),
+            np.array(durations),
+            currency="EUR",
         )
 
 
@@ -86,6 +98,8 @@ def test_price_error_is_value_error(
         {"terminal_value": math.nan},
         {"terminal_value": 1.0, "terminal_exact_mwh": 0.5},
         {"method": "dp"},
+        {"currency": "USD"},
+        {"currency": "eur"},
     ],
 )
 def test_invalid_options_are_value_errors(options: dict) -> None:
@@ -100,6 +114,32 @@ def test_infeasible_raises_optimise_error() -> None:
     assert not issubclass(voltarb.OptimiseError, ValueError)
 
 
+def test_currency_is_required() -> None:
+    with pytest.raises(TypeError):
+        _core.optimise_arrays(_core.Battery(**BATTERY), np.array([20.0, 100.0]), HOURLY)
+
+
 def test_prices_must_be_float64() -> None:
     with pytest.raises(TypeError):
-        _core.optimise_arrays(_core.Battery(**BATTERY), np.array([1, 2]), HOURLY)
+        _core.optimise_arrays(
+            _core.Battery(**BATTERY), np.array([1, 2]), HOURLY, currency="EUR"
+        )
+
+
+def test_solve_releases_the_gil() -> None:
+    # A year of half-hours takes a few tenths of a second. With the GIL released the main
+    # thread keeps running (about 170 ticks locally); held, it runs once before the solve
+    # takes the GIL and not again until the solve ends.
+    prices = np.random.default_rng(0).normal(60.0, 30.0, 17_520)
+    worker = threading.Thread(
+        target=_core.optimise_arrays,
+        args=(_core.Battery(**BATTERY), prices, np.full(len(prices), 0.5)),
+        kwargs={"currency": "EUR"},
+    )
+    ticks = 0
+    worker.start()
+    while worker.is_alive():
+        ticks += 1
+        time.sleep(0.001)
+    worker.join()
+    assert ticks > 10
