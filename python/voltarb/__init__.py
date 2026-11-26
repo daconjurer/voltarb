@@ -1,5 +1,5 @@
 """Battery arbitrage optimiser."""
 
-from voltarb._core import __version__
+from voltarb._core import OptimiseError, __version__
 
-__all__ = ["__version__"]
+__all__ = ["OptimiseError", "__version__"]
