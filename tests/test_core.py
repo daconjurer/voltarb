@@ -3,13 +3,14 @@
 import math
 import threading
 import time
+from typing import TypedDict, Unpack
 
 import numpy as np
 import pytest
 import voltarb
 from voltarb import _core
 
-BATTERY = {
+BATTERY: dict[str, float] = {
     "capacity_mwh": 1.0,
     "power_mw": 1.0,
     "efficiency": 0.81,
@@ -21,12 +22,26 @@ BATTERY = {
 HOURLY = np.ones(2)
 
 
-def solve(prices: list[float], **options: object) -> _core.Schedule:
+class Options(TypedDict, total=False):
+    """The numeric options of `optimise_arrays`."""
+
+    terminal_value: float
+    terminal_exact_mwh: float
+    cycle_cap: float
+    mip_rel_gap: float
+
+
+def battery(**overrides: float) -> _core.Battery:
+    return _core.Battery(**(BATTERY | overrides))
+
+
+def solve(prices: list[float], **options: Unpack[Options]) -> _core.Schedule:
     return _core.optimise_arrays(
-        _core.Battery(**BATTERY),
+        battery(),
         np.array(prices),
         np.ones(len(prices)),
-        **({"currency": "EUR"} | options),
+        currency="EUR",
+        **options,
     )
 
 
@@ -48,9 +63,8 @@ def test_terminal_and_exclusive_options() -> None:
     exact = solve([20.0, 100.0], terminal_exact_mwh=0.45)
     assert exact.soc_mwh[-1] == pytest.approx(0.45)
     # A full battery at a negative price burns energy only when operation is not exclusive.
-    full = dict(BATTERY, soc_initial=1.0)
     burn = _core.optimise_arrays(
-        _core.Battery(**full),
+        battery(soc_initial=1.0),
         np.array([-50.0]),
         np.ones(1),
         currency="EUR",
@@ -68,9 +82,9 @@ def test_terminal_and_exclusive_options() -> None:
         {"charge_efficiency": 0.5},  # below efficiency
     ],
 )
-def test_battery_error_is_value_error(params: dict) -> None:
+def test_battery_error_is_value_error(params: dict[str, float]) -> None:
     with pytest.raises(ValueError):
-        _core.Battery(**(BATTERY | params))
+        battery(**params)
 
 
 @pytest.mark.parametrize(
@@ -78,11 +92,12 @@ def test_battery_error_is_value_error(params: dict) -> None:
     [([], []), ([1.0, math.nan], [1.0, 1.0]), ([1.0], [0.0]), ([1.0, 2.0], [1.0])],
 )
 def test_price_error_is_value_error(
-    prices: list[float], durations: list[float]
+    prices: list[float],
+    durations: list[float],
 ) -> None:
     with pytest.raises(ValueError):
         _core.optimise_arrays(
-            _core.Battery(**BATTERY),
+            battery(),
             np.array(prices),
             np.array(durations),
             currency="EUR",
@@ -97,14 +112,23 @@ def test_price_error_is_value_error(
         {"mip_rel_gap": 0.0},
         {"terminal_value": math.nan},
         {"terminal_value": 1.0, "terminal_exact_mwh": 0.5},
-        {"method": "dp"},
-        {"currency": "USD"},
-        {"currency": "eur"},
     ],
 )
-def test_invalid_options_are_value_errors(options: dict) -> None:
+def test_invalid_options_are_value_errors(options: Options) -> None:
     with pytest.raises(ValueError):
         solve([20.0, 100.0], **options)
+
+
+# The stub rejects these values; the tests check the runtime does too.
+@pytest.mark.parametrize("currency", ["USD", "eur"])
+def test_unknown_currency_is_value_error(currency: str) -> None:
+    with pytest.raises(ValueError, match="unknown currency"):
+        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency=currency)  # pyright: ignore[reportArgumentType]
+
+
+def test_unknown_method_is_value_error() -> None:
+    with pytest.raises(ValueError, match="unknown method"):
+        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency="EUR", method="dp")  # pyright: ignore[reportArgumentType]
 
 
 def test_infeasible_raises_optimise_error() -> None:
@@ -116,13 +140,16 @@ def test_infeasible_raises_optimise_error() -> None:
 
 def test_currency_is_required() -> None:
     with pytest.raises(TypeError):
-        _core.optimise_arrays(_core.Battery(**BATTERY), np.array([20.0, 100.0]), HOURLY)
+        _core.optimise_arrays(battery(), HOURLY, HOURLY)  # pyright: ignore[reportCallIssue]
 
 
 def test_prices_must_be_float64() -> None:
     with pytest.raises(TypeError):
         _core.optimise_arrays(
-            _core.Battery(**BATTERY), np.array([1, 2]), HOURLY, currency="EUR"
+            battery(),
+            np.array([1, 2]),
+            HOURLY,
+            currency="EUR",
         )
 
 
@@ -133,7 +160,7 @@ def test_solve_releases_the_gil() -> None:
     prices = np.random.default_rng(0).normal(60.0, 30.0, 17_520)
     worker = threading.Thread(
         target=_core.optimise_arrays,
-        args=(_core.Battery(**BATTERY), prices, np.full(len(prices), 0.5)),
+        args=(battery(), prices, np.full(len(prices), 0.5)),
         kwargs={"currency": "EUR"},
     )
     ticks = 0

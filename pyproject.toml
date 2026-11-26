@@ -10,7 +10,12 @@ dynamic = ["version"]
 dependencies = ["numpy>=2.1"]
 
 [dependency-groups]
-dev = ["maturin>=1.16.0", "pytest>=9.2.0", "ruff>=0.17.6"]
+dev = [
+    "basedpyright>=1.40.2",
+    "maturin>=1.16.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
 
 [tool.maturin]
 python-source = "python"
@@ -33,3 +38,16 @@ testpaths = ["tests"]
 [tool.ruff]
 # The planning submodule is private and has its own conventions.
 extend-exclude = ["planning"]
+
+[tool.ruff.lint]
+# Keep the defaults and add: a `noqa` must name its rules and still suppress something,
+# `type: ignore` must name its rules, imports are sorted, and multi-line lists end with a
+# trailing comma (COM812), which the formatter keeps but never adds to arguments that fit
+# on one indented line. `ruff format` warns that COM812 may conflict with it; the fixes
+# and the formatter agree, so the warning is expected.
+extend-select = ["RUF100", "PGH003", "PGH004", "COM812", "I"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+reportUnnecessaryTypeIgnoreComment = "error"
+exclude = ["planning", ".venv"]
