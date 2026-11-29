@@ -5,6 +5,8 @@ from typing import Final, Literal, final
 import numpy as np
 import numpy.typing as npt
 
+__all__ = ["Battery", "OptimiseError", "Schedule", "__version__", "optimise_arrays"]
+
 __version__: Final[str]
 
 class OptimiseError(Exception):

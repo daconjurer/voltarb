@@ -22,6 +22,7 @@ uv sync                    # builds the extension and installs it with the dev t
 uv run pytest
 uv run ruff check && uv run ruff format --check
 uv run basedpyright        # strict type checking, tests included
+uv run python -m mypy.stubtest voltarb._core  # the stub matches the compiled module
 ```
 
 `uv sync` and `uv run` rebuild the extension whenever the Rust sources change.

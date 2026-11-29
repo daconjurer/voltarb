@@ -64,4 +64,6 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run basedpyright
+      # The hand-written stub must match the compiled module's signatures.
+      - run: uv run python -m mypy.stubtest voltarb._core
       - run: uv run pytest
