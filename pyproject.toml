@@ -7,13 +7,28 @@ name = "voltarb"
 description = "Battery arbitrage optimiser"
 requires-python = ">=3.13"
 dynamic = ["version"]
-dependencies = ["numpy>=2.1"]
+dependencies = [
+    "numpy>=2.1",
+    "polars>=2.1.0",
+]
+
+[project.optional-dependencies]
+pandas = [
+    "pandas>=3.1.1",
+]
+plot = [
+    "matplotlib>=3.11.2",
+]
 
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "hypothesis>=6.170.16",
+    "matplotlib>=3.11.2",
     "maturin>=1.16.0",
     "mypy>=2.4.1",
+    "pandas>=3.1.1",
+    "pandas-stubs>=3.1.0.261029",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]

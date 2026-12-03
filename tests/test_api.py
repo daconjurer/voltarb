@@ -1,0 +1,272 @@
+"""The public facade: input conversion, `Result`, terminal options and plotting."""
+
+import math
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import matplotlib as mpl
+import numpy as np
+import pandas as pd
+import polars as pl
+import pytest
+import voltarb as va
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+mpl.use("Agg")
+
+BATTERY = va.Battery(capacity_mwh=1.0, power_mw=1.0, efficiency=0.81)
+LONDON = "Europe/London"
+
+
+def frame(
+    prices: list[float],
+    start: datetime = datetime(2026, 1, 1, tzinfo=UTC),
+    step: timedelta = timedelta(hours=1),
+) -> pl.DataFrame:
+    return pl.DataFrame(
+        {"timestamp": [start + i * step for i in range(len(prices))], "price": prices},
+    )
+
+
+def local_day(day: str, tz: str = LONDON) -> pl.DataFrame:
+    """Half-hourly prices for one local calendar day, clock changes included."""
+    start = pl.datetime(*map(int, day.split("-")), time_zone=tz)
+    timestamps = pl.datetime_range(
+        start,
+        start.dt.offset_by("1d"),
+        "30m",
+        closed="left",
+        eager=True,
+    )
+    prices = [50.0 + 40.0 * math.sin(i / 4) for i in range(len(timestamps))]
+    return pl.DataFrame({"timestamp": timestamps, "price": prices})
+
+
+def test_battery_defaults_and_validation() -> None:
+    assert BATTERY.soc_min == 0.0
+    assert BATTERY.soc_initial == 0.0  # defaults to soc_min
+    assert va.Battery(1.0, 1.0, 0.9, soc_min=0.2).soc_initial == 0.2
+    with pytest.raises(ValueError, match="charge_efficiency"):
+        va.Battery(1.0, 1.0, 0.81, charge_efficiency=0.5)
+
+
+def test_result_matches_the_core() -> None:
+    r = va.optimise(BATTERY, frame([20.0, 100.0]), currency="GBP")
+    assert r.gross_margin == pytest.approx(0.81 * 100 - 20)
+    assert r.cycles == pytest.approx(0.9)
+    assert r.energy_sold_mwh == pytest.approx(0.81)
+    assert r.soc_start_mwh == 0.0
+    assert r.currency == "GBP"
+
+
+def test_schedule_columns() -> None:
+    prices = frame(
+        [20.0, 100.0, 50.0],
+        start=datetime(2026, 1, 1, tzinfo=ZoneInfo(LONDON)),
+    )
+    s = va.optimise(BATTERY, prices, currency="GBP").schedule
+    assert s.columns == [
+        "timestamp",
+        "duration_h",
+        "price",
+        "charge_mw",
+        "discharge_mw",
+        "net_mw",
+        "soc_mwh",
+        "gross_margin",
+    ]
+    assert s.schema["timestamp"] == pl.Datetime("us", LONDON)  # the input's time zone
+    assert all(s.schema[c] == pl.Float64 for c in s.columns[1:])
+    assert s["timestamp"].equals(prices["timestamp"])
+    assert s["net_mw"].to_list() == pytest.approx(
+        (s["discharge_mw"] - s["charge_mw"]).to_list(),
+    )
+
+
+def test_period_margins_sum_to_the_total() -> None:
+    r = va.optimise(BATTERY, local_day("2026-06-01"), currency="GBP")
+    assert r.schedule["gross_margin"].sum() == pytest.approx(r.gross_margin)
+
+
+def test_pandas_and_polars_agree() -> None:
+    prices = local_day("2026-06-01")
+    series = pd.Series(
+        prices["price"].to_numpy(),
+        index=pd.DatetimeIndex(prices["timestamp"].to_list()),
+    )
+    from_polars = va.optimise(BATTERY, prices, currency="GBP")
+    from_pandas = va.optimise(BATTERY, series, currency="GBP")
+    assert from_pandas.schedule.equals(from_polars.schedule)
+    assert from_pandas.net_margin == from_polars.net_margin
+
+
+@pytest.mark.parametrize(("day", "periods"), [("2026-03-29", 46), ("2026-10-25", 50)])
+def test_clock_change_days(day: str, periods: int) -> None:
+    s = va.optimise(BATTERY, local_day(day), currency="GBP").schedule
+    assert len(s) == periods
+    assert s["duration_h"].to_list() == [0.5] * periods
+
+
+def test_mixed_resolution_needs_period_end() -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    hourly = [start, start + timedelta(hours=1)]
+    quarters = [start + timedelta(hours=2, minutes=15 * i) for i in range(4)]
+    prices = pl.DataFrame({"timestamp": hourly + quarters, "price": [10.0] * 6})
+    with pytest.raises(ValueError, match="period_end"):
+        va.optimise(BATTERY, prices, currency="EUR")
+    end = start + timedelta(hours=3)
+    s = va.optimise(BATTERY, prices, currency="EUR", period_end=end).schedule
+    assert s["duration_h"].to_list() == [1.0, 1.0, 0.25, 0.25, 0.25, 0.25]
+
+
+def test_single_period_needs_period_end() -> None:
+    with pytest.raises(ValueError, match="period_end"):
+        va.optimise(BATTERY, frame([10.0]), currency="EUR")
+    end = datetime(2026, 1, 1, 0, 15, tzinfo=UTC)
+    s = va.optimise(BATTERY, frame([10.0]), currency="EUR", period_end=end).schedule
+    assert s["duration_h"].to_list() == [0.25]
+
+
+@pytest.mark.parametrize(
+    ("prices", "message"),
+    [
+        (
+            frame([1.0, 2.0]).with_columns(
+                pl.col("timestamp").dt.replace_time_zone(None),
+            ),
+            "aware",
+        ),
+        (frame([1.0, 2.0, 3.0]).reverse(), "sorted"),
+        (
+            pl.concat(
+                [
+                    frame([1.0, 2.0]),
+                    frame([3.0], start=datetime(2026, 1, 1, 1, tzinfo=UTC)),
+                ],
+            ),
+            "duplicate",
+        ),
+        (frame([1.0, math.nan]), "not finite"),
+        (frame([1.0, 2.0]).drop("price"), "missing column"),
+    ],
+)
+def test_invalid_prices_raise_value_error(prices: pl.DataFrame, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        va.optimise(BATTERY, prices, currency="EUR")
+
+
+def test_naive_pandas_index_raises_value_error() -> None:
+    series = pd.Series(
+        [1.0, 2.0],
+        index=pd.date_range("2026-01-01", periods=2, freq="h"),
+    )
+    with pytest.raises(ValueError, match="aware"):
+        va.optimise(BATTERY, series, currency="EUR")
+
+
+def test_invalid_period_end_raises_value_error() -> None:
+    prices = frame([1.0, 2.0])
+    with pytest.raises(ValueError, match="aware"):
+        va.optimise(BATTERY, prices, currency="EUR", period_end=datetime(2026, 1, 2))
+    with pytest.raises(ValueError, match="after the last"):
+        va.optimise(
+            BATTERY,
+            prices,
+            currency="EUR",
+            period_end=datetime(2026, 1, 1, 1, tzinfo=UTC),
+        )
+
+
+def test_unsupported_input_types_raise_type_error() -> None:
+    with pytest.raises(TypeError, match="polars DataFrame or a pandas Series"):
+        va.optimise(BATTERY, [1.0, 2.0], currency="EUR")  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match="datetimes"):
+        va.optimise(
+            BATTERY,
+            pl.DataFrame({"timestamp": [0, 1], "price": [1.0, 2.0]}),
+            currency="EUR",
+        )
+
+
+def test_cycle_cap() -> None:
+    prices = local_day("2026-06-01")
+    capped = va.optimise(BATTERY, prices, currency="GBP", cycle_cap=0.5)
+    assert capped.cycles <= 0.5 + 1e-6
+    assert capped.cycles < va.optimise(BATTERY, prices, currency="GBP").cycles
+    with pytest.raises(ValueError, match="cycle cap"):
+        va.optimise(BATTERY, prices, currency="GBP", cycle_cap=0.0)
+
+
+def test_terminal_options() -> None:
+    full = va.Battery(1.0, 1.0, 0.81, soc_initial=1.0)
+    prices = frame([50.0, 50.0])
+    assert va.optimise(full, prices, currency="EUR").schedule["soc_mwh"][
+        -1
+    ] == pytest.approx(1.0)
+    # Nothing left at the end is worth anything, so it sells everything.
+    free = va.optimise(full, prices, currency="EUR", terminal="free")
+    assert free.schedule["soc_mwh"][-1] == pytest.approx(0.0)
+    kept = va.optimise(full, prices, currency="EUR", terminal=va.terminal.value(100.0))
+    assert kept.schedule["soc_mwh"][-1] == pytest.approx(1.0)
+    half = va.optimise(full, prices, currency="EUR", terminal=va.terminal.exact(0.5))
+    assert half.schedule["soc_mwh"][-1] == pytest.approx(0.5)
+    with pytest.raises(va.OptimiseError):
+        va.optimise(full, prices, currency="EUR", terminal=va.terminal.exact(2.0))
+    with pytest.raises(ValueError, match="unknown terminal"):
+        va.optimise(full, prices, currency="EUR", terminal="fre")  # pyright: ignore[reportArgumentType]
+
+
+def test_plot_schedule() -> None:
+    fig = va.plot.schedule(
+        va.optimise(BATTERY, local_day("2026-06-01"), currency="GBP"),
+    )
+    axes = fig.get_axes()
+    assert [ax.get_ylabel() for ax in axes[:3]] == [
+        "Price (GBP/MWh)",
+        "Power (MW)",
+        "Stored energy (MWh)",
+    ]
+    assert axes[2].get_xlabel() == f"Time ({LONDON})"
+
+
+@settings(max_examples=50, deadline=None)
+@given(
+    prices=st.lists(
+        st.floats(min_value=-500.0, max_value=3000.0, allow_nan=False),
+        min_size=2,
+        max_size=96,
+    ),
+    efficiency=st.floats(min_value=0.5, max_value=1.0),
+    soc_min=st.floats(min_value=0.0, max_value=0.45),
+    soc_max=st.floats(min_value=0.55, max_value=1.0),
+    start=st.floats(min_value=0.0, max_value=1.0),
+)
+def test_soc_stays_within_bounds(
+    prices: list[float],
+    efficiency: float,
+    soc_min: float,
+    soc_max: float,
+    start: float,
+) -> None:
+    soc_initial = soc_min + start * (soc_max - soc_min)
+    battery = va.Battery(
+        capacity_mwh=10.0,
+        power_mw=5.0,
+        efficiency=efficiency,
+        soc_min=soc_min,
+        soc_max=soc_max,
+        soc_initial=soc_initial,
+    )
+    stored = (
+        va.optimise(
+            battery,
+            frame(prices, step=timedelta(minutes=30)),
+            currency="EUR",
+        )
+        .schedule["soc_mwh"]
+        .to_numpy()
+    )
+    tolerance = 1e-6
+    assert np.all(stored >= 10.0 * soc_min - tolerance)
+    assert np.all(stored <= 10.0 * soc_max + tolerance)
