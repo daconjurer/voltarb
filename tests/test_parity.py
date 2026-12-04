@@ -1,11 +1,14 @@
 """Python side of the parity check against tests/fixtures/parity.json (Rust: tests/parity.rs)."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
+import polars as pl
 import pytest
+import voltarb as va
 from voltarb import _core
 
 
@@ -45,3 +48,30 @@ def test_margins_match_rust(case: Case) -> None:
     if case["cycle_cap"] is not None:
         days = sum(case["durations_h"]) / 24
         assert schedule.cycles <= case["cycle_cap"] * days * (1 + 1e-6)
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_facade_matches_rust(case: Case) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    timestamps: list[datetime] = []
+    for hours in case["durations_h"]:
+        timestamps.append(start)
+        start += timedelta(hours=hours)
+    prices = pl.DataFrame({"timestamp": timestamps, "price": case["prices"]})
+    result = va.optimise(
+        va.Battery(**case["battery"]),
+        prices,
+        currency="GBP",
+        cycle_cap=case["cycle_cap"],
+        period_end=start,
+    )
+    assert result.gross_margin == pytest.approx(
+        case["gross_margin"],
+        rel=REL_TOL,
+        abs=REL_TOL,
+    )
+    assert result.net_margin == pytest.approx(
+        case["net_margin"],
+        rel=REL_TOL,
+        abs=REL_TOL,
+    )
