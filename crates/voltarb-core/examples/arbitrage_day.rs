@@ -62,7 +62,7 @@ fn net_mw(s: &Schedule, t: usize) -> f64 {
 /// One table line: time, price, then net power and stored energy for each battery. The headers
 /// go through the same layout, so the columns line up.
 fn line(time: &str, price: &str, [a, b, c, d]: [&str; 4]) {
-    println!("{time:<5}  {price:>6}  | {a:>8}  {b:>11}  | {c:>8}  {d:>11}");
+    println!("{time:<5}  {price:>13}  | {a:>14}  {b:>19}  | {c:>14}  {d:>19}");
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -81,13 +81,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     println!("real trader must, comes with the backtest.\n");
     println!("With losses: 88% round trip and £5/MWh of wear. Lossless: no losses and no wear.");
-    println!("Prices are in £/MWh. Net is discharge minus charge (+ sells, - buys), in MW.");
-    println!("Stored is at the end of the period. Both must end the day with at least 50 MWh.\n");
-    println!("{:15}| {:23}| lossless", "", "with losses");
+    println!("Times are the start of each half-hour. Net power is discharge minus charge:");
+    println!("+ sells, - buys. Stored energy is at the end of the half-hour.");
+    println!("Both must end the day with at least 50 MWh stored.\n");
+    println!("{:22}| {:37}| lossless", "", "with losses");
     line(
         "time",
-        "price",
-        ["net MW", "stored MWh", "net MW", "stored MWh"],
+        "price (£/MWh)",
+        [
+            "net power (MW)",
+            "stored energy (MWh)",
+            "net power (MW)",
+            "stored energy (MWh)",
+        ],
     );
     for (t, price) in PRICES.iter().enumerate() {
         let minutes = t * 30;
@@ -143,10 +149,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!((by_hand - r.gross_margin.value()).abs() < 1e-6);
 
     println!(
-        "\nLosses and wear keep {:.0}% of the lossless net margin. With losses, the battery skips the\n\
-         thin overnight spread (sell at 58, buy back at about 50), which would not cover its \
-         round-trip\nlosses and £5 of wear per MWh, and every trade it does make returns 12% \
-         less energy than it bought.",
+        "\nLosses and wear keep {:.0}% of the lossless net margin.\n\
+         The lossless battery also trades a thin overnight spread: it sells in the 00:30-01:00\n\
+         half-hour at £58 and buys back in the 02:00-02:30 half-hour at £50. With losses, that £8\n\
+         would not cover the round-trip losses and £5 of wear per MWh, so that battery skips both.\n\
+         Every trade it does make returns 12% less energy than it bought.",
         100.0 * r.net_margin().value() / i.net_margin().value(),
     );
     Ok(())
