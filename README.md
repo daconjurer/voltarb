@@ -29,6 +29,12 @@ uv run python -m mypy.stubtest voltarb._core  # the stub matches the compiled mo
 
 ## Examples
 
+The optimiser on a realistic battery, against an ideal one, over one day:
+
+```sh
+cargo run -p voltarb-core --example arbitrage_day
+```
+
 Educational walkthroughs of the HiGHS models behind the optimiser:
 
 ```sh
