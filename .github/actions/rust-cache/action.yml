@@ -1,0 +1,20 @@
+name: Rust cache
+description: >
+  Restore and save the cargo cache with Swatinem/rust-cache, keyed on the toolchain pinned in
+  rust-toolchain.toml only. Runs after actions/checkout.
+
+runs:
+  using: composite
+  steps:
+    # rust-cache hashes every installed toolchain into its key, including the runner image's own
+    # stable Rust, which this project never uses. Each image update to it changed the key and
+    # missed the whole cache, so keep only the pinned toolchain.
+    - name: Keep only the pinned Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install
+        pinned=$(rustup show active-toolchain | cut -d' ' -f1)
+        rustup toolchain list --quiet | while read -r toolchain; do
+          if [ "$toolchain" != "$pinned" ]; then rustup toolchain uninstall "$toolchain"; fi
+        done
+    - uses: Swatinem/rust-cache@v2

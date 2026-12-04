@@ -30,17 +30,7 @@ jobs:
         with:
           # pyo3's build script needs an interpreter at least as new as the abi3 floor.
           python-version: "3.13"
-      # rust-cache hashes every installed toolchain into its key. Keep only the one pinned in
-      # rust-toolchain.toml, so runner image updates to their own Rust do not change the key.
-      - name: Keep only the pinned Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install
-          pinned=$(rustup show active-toolchain | cut -d' ' -f1)
-          rustup toolchain list --quiet | while read -r toolchain; do
-            if [ "$toolchain" != "$pinned" ]; then rustup toolchain uninstall "$toolchain"; fi
-          done
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
       - run: cargo doc --workspace --no-deps --locked
 
   check:
@@ -55,17 +45,7 @@ jobs:
         with:
           # pyo3's build script needs an interpreter at least as new as the abi3 floor.
           python-version: "3.13"
-      # rust-cache hashes every installed toolchain into its key. Keep only the one pinned in
-      # rust-toolchain.toml, so runner image updates to their own Rust do not change the key.
-      - name: Keep only the pinned Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install
-          pinned=$(rustup show active-toolchain | cut -d' ' -f1)
-          rustup toolchain list --quiet | while read -r toolchain; do
-            if [ "$toolchain" != "$pinned" ]; then rustup toolchain uninstall "$toolchain"; fi
-          done
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
@@ -78,17 +58,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v10.3.3
-      # rust-cache hashes every installed toolchain into its key. Keep only the one pinned in
-      # rust-toolchain.toml, so runner image updates to their own Rust do not change the key.
-      - name: Keep only the pinned Rust toolchain
-        shell: bash
-        run: |
-          rustup toolchain install
-          pinned=$(rustup show active-toolchain | cut -d' ' -f1)
-          rustup toolchain list --quiet | while read -r toolchain; do
-            if [ "$toolchain" != "$pinned" ]; then rustup toolchain uninstall "$toolchain"; fi
-          done
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
       # Builds the extension with maturin and installs it alongside the dev group.
       - run: uv sync --locked
       - run: uv run ruff check
