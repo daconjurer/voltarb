@@ -29,7 +29,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     <header>
       <a href={`${base}book/`}>Guide</a>
       <a href={`${base}book/python/`}>Python API</a>
-      <a href={`${base}api/rust/voltarb_core/`}>Rust API</a>
+      <a href={`${base}book/rust.html`}>Rust API</a>
       <a href="https://github.com/daconjurer/voltarb">GitHub</a>
       <button type="button" id="theme" aria-label="Toggle dark theme">
         <span aria-hidden="true"></span>
@@ -120,7 +120,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     --fg: light-dark(#1c1d1f, #e6e6e3);
     --muted: light-dark(#5f6166, #9a9ca1);
     --rule: light-dark(#e1e1dc, #2a2c30);
-    --accent: light-dark(#1f6feb, #6ea8fe);
+    --accent: light-dark(#097868, #3cc7b1);
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
     --content: 44rem;
@@ -191,7 +191,8 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     background: linear-gradient(to right, currentColor 50%, transparent 50%);
   }
 
-  /* Prose in a reading column; tables, code and diagrams may use a wider one. */
+  /* Prose and code in a reading column, where long code lines scroll; tables and diagrams may
+     use a wider one. */
   main {
     display: grid;
     grid-template-columns:
@@ -208,7 +209,6 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
   }
 
   main > table,
-  main > pre,
   main > .diagram {
     grid-column: wide;
     justify-self: center;
@@ -216,6 +216,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, "/");
     min-width: min(var(--content), 100% - 3rem);
     max-width: min(var(--wide), 100% - 3rem);
   }
+
 
   h1 {
     margin: 3rem 0 1rem;

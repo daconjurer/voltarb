@@ -12,18 +12,18 @@
   --sidebar-bg: #f2f2ee;
   --sidebar-fg: #1c1d1f;
   --sidebar-non-existant: #9a9ca1;
-  --sidebar-active: #1f6feb;
+  --sidebar-active: #097868;
   --sidebar-spacer: #e1e1dc;
-  --sidebar-header-border-color: #1f6feb;
+  --sidebar-header-border-color: #097868;
   --icons: #5f6166;
   --icons-hover: #1c1d1f;
-  --links: #1f6feb;
+  --links: #097868;
   --inline-code-color: #1c1d1f;
   --theme-popup-bg: #fbfbf9;
   --theme-popup-border: #e1e1dc;
   --theme-hover: #f2f2ee;
   --quote-bg: #f2f2ee;
-  --quote-border: #1f6feb;
+  --quote-border: #097868;
   --table-border-color: #e1e1dc;
   --table-header-bg: #f2f2ee;
   --table-alternate-bg: #fbfbf9;
@@ -40,18 +40,18 @@
   --sidebar-bg: #1a1c1f;
   --sidebar-fg: #e6e6e3;
   --sidebar-non-existant: #5f6166;
-  --sidebar-active: #6ea8fe;
+  --sidebar-active: #3cc7b1;
   --sidebar-spacer: #2a2c30;
-  --sidebar-header-border-color: #6ea8fe;
+  --sidebar-header-border-color: #3cc7b1;
   --icons: #9a9ca1;
   --icons-hover: #e6e6e3;
-  --links: #6ea8fe;
+  --links: #3cc7b1;
   --inline-code-color: #e6e6e3;
   --theme-popup-bg: #1a1c1f;
   --theme-popup-border: #2a2c30;
   --theme-hover: #2a2c30;
   --quote-bg: #1a1c1f;
-  --quote-border: #6ea8fe;
+  --quote-border: #3cc7b1;
   --table-border-color: #2a2c30;
   --table-header-bg: #1a1c1f;
   --table-alternate-bg: #111214;
@@ -74,4 +74,13 @@ code {
 .content table {
   display: block;
   overflow-x: auto;
+}
+
+/* Code boxes on the landing page's surface colour. */
+.light pre > .hljs {
+  background: #f2f2ee;
+}
+
+.coal pre > .hljs {
+  background: #1a1c1f;
 }
