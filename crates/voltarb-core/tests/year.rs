@@ -43,11 +43,11 @@ fn year_solves_validates_and_is_fast() {
         charge_efficiency: None,
         soc_min: 0.05,
         soc_max: 0.95,
-        soc_initial: 0.5,
         degradation_cost: Price::new(5.0),
     })
     .expect("valid battery");
     let prices = synthetic_year();
+    let half = Energy::new(50.0);
     let solve = |exclusive| {
         let options = LpOptions {
             constraints: Constraints {
@@ -57,14 +57,14 @@ fn year_solves_validates_and_is_fast() {
             ..LpOptions::default()
         };
         let start = Instant::now();
-        let schedule = optimise_lp(&battery, &prices, &options).expect("solves");
+        let schedule = optimise_lp(&battery, &prices, half, &options).expect("solves");
         let elapsed = start.elapsed();
         eprintln!(
             "exclusive={exclusive}: {elapsed:?}, {:?}",
             schedule.metrics()
         );
         schedule
-            .validate(&battery, &prices, &options.constraints, VALIDATE_TOL)
+            .validate(&battery, &prices, half, &options.constraints, VALIDATE_TOL)
             .expect("valid schedule");
         (schedule.metrics().net_margin().value(), elapsed)
     };

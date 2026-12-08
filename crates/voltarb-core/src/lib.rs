@@ -1,7 +1,8 @@
 //! Battery arbitrage optimiser core: units, battery model, schedules and solvers.
 //!
-//! Given a [`Battery`] and a [`PriceSeries`], [`optimise`] returns the [`Schedule`] of charge and
-//! discharge that earns the most, within the battery's physics and the chosen [`Constraints`].
+//! Given a [`Battery`], a [`PriceSeries`] and the energy stored at the start, [`optimise`] returns
+//! the [`Schedule`] of charge and discharge that earns the most, within the battery's physics and
+//! the chosen [`Constraints`].
 //! Domain terms are defined in the [`glossary`].
 //!
 //! # Example
@@ -24,7 +25,6 @@
 //!     charge_efficiency: None,
 //!     soc_min: 0.0,
 //!     soc_max: 1.0,
-//!     soc_initial: 0.0,
 //!     degradation_cost: Price::new(5.0),
 //! })?;
 //! let prices = PriceSeries::new(
@@ -33,7 +33,8 @@
 //!     Currency::Gbp,
 //! )?;
 //!
-//! let schedule = optimise(&battery, &prices, Method::Lp(LpOptions::default()))?;
+//! let empty = Energy::new(0.0);
+//! let schedule = optimise(&battery, &prices, empty, Method::Lp(LpOptions::default()))?;
 //! let m = schedule.metrics();
 //! let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
 //!
@@ -90,6 +91,20 @@ pub enum Method {
 /// Why [`optimise`] returned no schedule.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum OptimiseError {
+    /// The initial energy is not finite, or outside the battery's
+    /// [SoC](glossary#soc) bounds by more than [`lp::VALIDATE_TOL`] of capacity.
+    #[error(
+        "initial energy must be finite and within the SoC bounds [{} MWh, {} MWh], got {} MWh",
+        .min.value(), .max.value(), .initial.value()
+    )]
+    InvalidInitialEnergy {
+        /// The rejected initial energy.
+        initial: Energy,
+        /// The battery's lowest allowed energy, `soc_min · capacity`.
+        min: Energy,
+        /// The battery's highest allowed energy, `soc_max · capacity`.
+        max: Energy,
+    },
     /// The MIP gap is not finite or not above zero.
     #[error("mip_rel_gap must be finite and positive, got {0}")]
     InvalidMipGap(f64),
@@ -110,9 +125,10 @@ pub enum OptimiseError {
     Internal(Vec<Violation>),
 }
 
-/// Computes an optimal schedule for `battery` over `prices`.
+/// Computes an optimal schedule for `battery` over `prices`, starting with `initial` stored.
 ///
-/// See the [crate example](crate#example).
+/// The initial energy belongs to the run, not the battery: a rolling backtest passes each
+/// window's final energy as the next window's `initial`. See the [crate example](crate#example).
 ///
 /// # Errors
 ///
@@ -120,10 +136,11 @@ pub enum OptimiseError {
 pub fn optimise(
     battery: &Battery,
     prices: &PriceSeries,
+    initial: Energy,
     method: Method,
 ) -> Result<Schedule, OptimiseError> {
     match method {
-        Method::Lp(options) => optimise_lp(battery, prices, &options),
+        Method::Lp(options) => optimise_lp(battery, prices, initial, &options),
     }
 }
 

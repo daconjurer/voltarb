@@ -8,9 +8,9 @@
         "efficiency": 0.88,
         "soc_min": 0.05,
         "soc_max": 0.95,
-        "soc_initial": 0.5,
         "degradation_cost": 5.0
       },
+      "initial_energy_mwh": 50.0,
       "cycle_cap": null,
       "prices": [
         70.0,
@@ -123,9 +123,9 @@
         "efficiency": 0.88,
         "soc_min": 0.05,
         "soc_max": 0.95,
-        "soc_initial": 0.5,
         "degradation_cost": 5.0
       },
+      "initial_energy_mwh": 50.0,
       "cycle_cap": 0.5,
       "prices": [
         70.0,
@@ -238,10 +238,10 @@
         "efficiency": 0.88,
         "soc_min": 0.05,
         "soc_max": 0.95,
-        "soc_initial": 0.5,
         "degradation_cost": 5.0,
         "charge_efficiency": 0.88
       },
+      "initial_energy_mwh": 50.0,
       "cycle_cap": null,
       "prices": [
         70.0,

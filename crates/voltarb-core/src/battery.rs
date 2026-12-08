@@ -26,8 +26,6 @@ pub struct BatteryParams {
     pub soc_min: f64,
     /// Upper [SoC](crate::glossary#soc) bound, `soc_min < soc_max <= 1`.
     pub soc_max: f64,
-    /// [SoC](crate::glossary#soc) at the start of the horizon, within `[soc_min, soc_max]`.
-    pub soc_initial: f64,
     /// [Degradation cost](crate::glossary#degradation-cost) per MWh discharged from the cells, `>= 0`.
     pub degradation_cost: Price,
 }
@@ -61,9 +59,6 @@ pub enum BatteryError {
         /// The rejected upper bound.
         soc_max: f64,
     },
-    /// Initial SoC is outside `[soc_min, soc_max]`.
-    #[error("soc_initial must be within [soc_min, soc_max], got {0}")]
-    SocInitial(f64),
     /// Degradation cost is negative.
     #[error("degradation cost must be non-negative, got {0}")]
     NegativeDegradationCost(f64),
@@ -85,7 +80,6 @@ impl Battery {
         efficiency_is_in_unit_interval(params.efficiency)?;
         charge_efficiency_is_within_efficiency_and_one(&params)?;
         soc_bounds_are_ordered_within_unit_interval(params.soc_min, params.soc_max)?;
-        soc_initial_is_within_bounds(&params)?;
         degradation_cost_is_non_negative(params.degradation_cost)?;
         Ok(Self { params })
     }
@@ -121,11 +115,6 @@ impl Battery {
         self.params.capacity * self.params.soc_max
     }
 
-    /// Stored energy at the start of the horizon, `soc_initial · capacity`.
-    pub fn energy_initial(&self) -> Energy {
-        self.params.capacity * self.params.soc_initial
-    }
-
     /// [Usable capacity](crate::glossary#usable-capacity), `energy_max - energy_min`.
     pub fn usable_energy(&self) -> Energy {
         self.energy_max() - self.energy_min()
@@ -140,7 +129,6 @@ fn all_finite(p: &BatteryParams) -> Result<(), BatteryError> {
         ("charge_efficiency", p.charge_efficiency.unwrap_or(1.0)),
         ("soc_min", p.soc_min),
         ("soc_max", p.soc_max),
-        ("soc_initial", p.soc_initial),
         ("degradation_cost", p.degradation_cost.value()),
     ]
     .into_iter()
@@ -189,13 +177,6 @@ fn soc_bounds_are_ordered_within_unit_interval(
     )
 }
 
-/// Every schedule starts at this energy, so outside the bounds none would be feasible.
-fn soc_initial_is_within_bounds(p: &BatteryParams) -> Result<(), BatteryError> {
-    ensure((p.soc_min..=p.soc_max).contains(&p.soc_initial), || {
-        BatteryError::SocInitial(p.soc_initial)
-    })
-}
-
 /// A negative cost would pay the battery to cycle, so the optimiser would discharge for its own
 /// sake, even at a loss on prices.
 fn degradation_cost_is_non_negative(cost: Price) -> Result<(), BatteryError> {
@@ -216,7 +197,6 @@ mod tests {
             charge_efficiency: None,
             soc_min: 0.1,
             soc_max: 0.9,
-            soc_initial: 0.5,
             degradation_cost: Price::new(2.0),
         }
     }
@@ -234,7 +214,6 @@ mod tests {
         assert!((b.eta_discharge() - 0.9).abs() < 1e-12);
         assert!((b.energy_min().value() - 0.2).abs() < 1e-12);
         assert!((b.energy_max().value() - 1.8).abs() < 1e-12);
-        assert!((b.energy_initial().value() - 1.0).abs() < 1e-12);
         assert!((b.usable_energy().value() - 1.6).abs() < 1e-12);
     }
 
@@ -265,7 +244,6 @@ mod tests {
         p.efficiency = 1.0;
         p.soc_min = 0.0;
         p.soc_max = 1.0;
-        p.soc_initial = 0.0;
         p.degradation_cost = Price::new(0.0);
         Battery::new(p).expect("boundary values are valid");
     }
@@ -295,10 +273,6 @@ mod tests {
         assert_eq!(
             err(|p| p.soc_max = f64::NAN),
             BatteryError::NonFinite("soc_max")
-        );
-        assert_eq!(
-            err(|p| p.soc_initial = f64::NAN),
-            BatteryError::NonFinite("soc_initial")
         );
         assert_eq!(
             err(|p| p.degradation_cost = Price::new(f64::NEG_INFINITY)),
@@ -335,14 +309,6 @@ mod tests {
                 BatteryError::SocBounds { soc_min, soc_max }
             );
         }
-        assert_eq!(
-            err(|p| p.soc_initial = 0.05),
-            BatteryError::SocInitial(0.05)
-        );
-        assert_eq!(
-            err(|p| p.soc_initial = 0.95),
-            BatteryError::SocInitial(0.95)
-        );
         assert_eq!(
             err(|p| p.degradation_cost = Price::new(-0.5)),
             BatteryError::NegativeDegradationCost(-0.5)

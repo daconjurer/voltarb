@@ -42,7 +42,6 @@ fn solve(
         charge_efficiency: None,
         soc_min: 0.05,
         soc_max: 0.95,
-        soc_initial: 0.5,
         degradation_cost: Price::new(degradation_cost),
     })?;
     // The default constraints: no charging and discharging at once, and end the day holding at
@@ -50,6 +49,7 @@ fn solve(
     Ok(optimise(
         &battery,
         prices,
+        Energy::new(50.0),
         Method::Lp(LpOptions::default()),
     )?)
 }

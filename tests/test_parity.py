@@ -17,6 +17,7 @@ class Case(TypedDict):
 
     name: str
     battery: dict[str, float]
+    initial_energy_mwh: float
     cycle_cap: float | None
     prices: list[float]
     durations_h: list[float]
@@ -37,6 +38,7 @@ def test_margins_match_rust(case: Case) -> None:
         battery,
         np.array(case["prices"]),
         np.array(case["durations_h"]),
+        initial_energy_mwh=case["initial_energy_mwh"],
         currency="GBP",
         cycle_cap=case["cycle_cap"],
     )
@@ -61,6 +63,7 @@ def test_facade_matches_rust(case: Case) -> None:
     result = va.optimise(
         va.Battery(**case["battery"]),
         prices,
+        initial_energy_mwh=case["initial_energy_mwh"],
         currency="GBP",
         cycle_cap=case["cycle_cap"],
         period_end=start,
