@@ -133,10 +133,10 @@ pub enum Violation {
         /// The offending stored energy.
         value: Energy,
     },
-    /// The first energy entry is not the battery's initial energy.
+    /// The first energy entry is not the run's initial energy.
     #[error("initial energy is {actual:?}, expected {expected:?}")]
     InitialEnergy {
-        /// The battery's initial energy.
+        /// The run's initial energy.
         expected: Energy,
         /// The schedule's first energy entry.
         actual: Energy,
@@ -154,7 +154,7 @@ pub enum Violation {
     /// Final energy is below the initial energy under [`Terminal::AtLeastInitial`].
     #[error("final energy {actual:?} is below the initial energy {initial:?}")]
     TerminalBelowInitial {
-        /// The battery's initial energy.
+        /// The run's initial energy.
         initial: Energy,
         /// The schedule's final energy.
         actual: Energy,
@@ -309,7 +309,8 @@ impl Schedule {
         &self.metrics
     }
 
-    /// Checks every physical invariant and constraint, returning all violations found.
+    /// Checks every physical invariant and constraint for a run that starts with `initial`
+    /// stored, returning all violations found.
     ///
     /// `tol` is relative: power checks allow `tol · power rating`, energy checks `tol · capacity`,
     /// and the cycle cap `tol · max(budget, 1)` cycles.
@@ -332,7 +333,6 @@ impl Schedule {
     ///     charge_efficiency: None,
     ///     soc_min: 0.0,
     ///     soc_max: 1.0,
-    ///     soc_initial: 0.0,
     ///     degradation_cost: Price::new(0.0),
     /// })?;
     /// let prices = PriceSeries::new(
@@ -342,6 +342,7 @@ impl Schedule {
     /// )?;
     /// let mw = Power::new;
     /// let mwh = Energy::new;
+    /// let empty = mwh(0.0);
     ///
     /// let charge = Schedule::new(
     ///     &battery,
@@ -351,7 +352,7 @@ impl Schedule {
     ///     vec![mwh(0.0), mwh(1.0)],
     /// )?;
     /// assert_eq!(charge.metrics().gross_margin, Money::new(10.0));
-    /// assert!(charge.validate(&battery, &prices, &Constraints::default(), 1e-6).is_ok());
+    /// assert!(charge.validate(&battery, &prices, empty, &Constraints::default(), 1e-6).is_ok());
     ///
     /// let both = Schedule::new(
     ///     &battery,
@@ -361,12 +362,12 @@ impl Schedule {
     ///     vec![mwh(0.0), mwh(0.0)],
     /// )?;
     /// let violations = both
-    ///     .validate(&battery, &prices, &Constraints::default(), 1e-6)
+    ///     .validate(&battery, &prices, empty, &Constraints::default(), 1e-6)
     ///     .unwrap_err();
     /// assert!(matches!(violations[..], [Violation::SimultaneousFlows { period: 0, .. }]));
     ///
     /// let relaxed = Constraints { exclusive: false, ..Constraints::default() };
-    /// assert!(both.validate(&battery, &prices, &relaxed, 1e-6).is_ok());
+    /// assert!(both.validate(&battery, &prices, empty, &relaxed, 1e-6).is_ok());
     /// # Ok(())
     /// # }
     /// ```
@@ -374,6 +375,7 @@ impl Schedule {
         &self,
         battery: &Battery,
         prices: &PriceSeries,
+        initial: Energy,
         constraints: &Constraints,
         tol: f64,
     ) -> Result<(), Vec<Violation>> {
@@ -390,11 +392,11 @@ impl Schedule {
         let violations: Vec<Violation> = charge_within_rating(&self.charge, rating, tol_power)
             .chain(discharge_within_rating(&self.discharge, rating, tol_power))
             .chain(energy_within_soc_bounds(&self.energy, battery, tol_energy))
-            .chain(starts_at_initial_energy(&self.energy, battery, tol_energy))
+            .chain(starts_at_initial_energy(&self.energy, initial, tol_energy))
             .chain(energy_balances(self, battery, prices, tol_energy))
             .chain(meets_terminal(
                 &self.energy,
-                battery,
+                initial,
                 constraints.terminal,
                 tol_energy,
             ))
@@ -477,12 +479,8 @@ fn energy_within_soc_bounds(
         })
 }
 
-fn starts_at_initial_energy(
-    energy: &[Energy],
-    battery: &Battery,
-    tol: Energy,
-) -> Option<Violation> {
-    let (expected, actual) = (battery.energy_initial(), energy[0]);
+fn starts_at_initial_energy(energy: &[Energy], initial: Energy, tol: Energy) -> Option<Violation> {
+    let (expected, actual) = (initial, energy[0]);
     (!close(actual, expected, tol)).then_some(Violation::InitialEnergy { expected, actual })
 }
 
@@ -511,14 +509,13 @@ fn energy_balances<'a>(
 
 fn meets_terminal(
     energy: &[Energy],
-    battery: &Battery,
+    initial: Energy,
     terminal: Terminal,
     tol: Energy,
 ) -> Option<Violation> {
     let actual = energy[energy.len() - 1];
     match terminal {
         Terminal::AtLeastInitial => {
-            let initial = battery.energy_initial();
             // Written as "holds" so NaN fails it.
             let holds = actual >= initial - tol;
             (!holds).then_some(Violation::TerminalBelowInitial { initial, actual })
@@ -566,7 +563,10 @@ mod tests {
 
     const TOL: f64 = 1e-9;
 
-    /// 2 MWh, 1 MW, 81% round trip (so `η_c = η_d = 0.9`), SoC 0.1 to 1.0, starting at 1 MWh.
+    /// The runs below start with 1 MWh stored.
+    const INITIAL: Energy = Energy::new(1.0);
+
+    /// 2 MWh, 1 MW, 81% round trip (so `η_c = η_d = 0.9`), SoC 0.1 to 1.0.
     fn battery() -> Battery {
         Battery::new(BatteryParams {
             capacity: Energy::new(2.0),
@@ -575,7 +575,6 @@ mod tests {
             charge_efficiency: None,
             soc_min: 0.1,
             soc_max: 1.0,
-            soc_initial: 0.5,
             degradation_cost: Price::new(2.0),
         })
         .expect("valid battery")
@@ -598,7 +597,7 @@ mod tests {
             charge.map(Power::new).to_vec(),
             discharge.map(Power::new).to_vec(),
         );
-        let mut energy = vec![b.energy_initial()];
+        let mut energy = vec![INITIAL];
         for ((&c, &d), &dt) in charge.iter().zip(&discharge).zip(p.durations()) {
             let last = energy[energy.len() - 1];
             energy.push(last + c * dt * b.eta_charge() - d * dt / b.eta_discharge());
@@ -607,7 +606,7 @@ mod tests {
     }
 
     fn violations(s: &Schedule, constraints: Constraints) -> Vec<Violation> {
-        s.validate(&battery(), &prices(), &constraints, TOL)
+        s.validate(&battery(), &prices(), INITIAL, &constraints, TOL)
             .expect_err("schedule should be invalid")
     }
 
@@ -623,7 +622,7 @@ mod tests {
     #[test]
     fn valid_schedule_passes() {
         buy_low_sell_high()
-            .validate(&battery(), &prices(), &Constraints::default(), TOL)
+            .validate(&battery(), &prices(), INITIAL, &Constraints::default(), TOL)
             .expect("valid schedule");
     }
 
@@ -681,7 +680,7 @@ mod tests {
         )
         .expect("valid prices");
         let v = buy_low_sell_high()
-            .validate(&battery(), &three, &Constraints::default(), TOL)
+            .validate(&battery(), &three, INITIAL, &Constraints::default(), TOL)
             .expect_err("period count differs");
         assert_eq!(
             v,
@@ -790,8 +789,38 @@ mod tests {
             terminal: Terminal::Value(Price::new(0.0)),
             ..Constraints::default()
         };
-        s.validate(&battery(), &prices(), &value, TOL)
+        s.validate(&battery(), &prices(), INITIAL, &value, TOL)
             .expect("no terminal constraint");
+    }
+
+    #[test]
+    fn initial_energy_belongs_to_the_run() {
+        // Idle at 0.5 MWh: valid for a run that starts there, invalid for one that starts at 1 MWh.
+        let idle = Schedule::new(
+            &battery(),
+            &prices(),
+            vec![Power::new(0.0); 2],
+            vec![Power::new(0.0); 2],
+            vec![Energy::new(0.5); 3],
+        )
+        .expect("matching lengths");
+        idle.validate(
+            &battery(),
+            &prices(),
+            Energy::new(0.5),
+            &Constraints::default(),
+            TOL,
+        )
+        .expect("starts and ends at the run's initial energy");
+        let v = violations(&idle, Constraints::default());
+        assert!(v.contains(&Violation::InitialEnergy {
+            expected: INITIAL,
+            actual: Energy::new(0.5),
+        }));
+        assert!(v.contains(&Violation::TerminalBelowInitial {
+            initial: INITIAL,
+            actual: Energy::new(0.5),
+        }));
     }
 
     #[test]
@@ -806,7 +835,7 @@ mod tests {
                 .any(|v| matches!(v, Violation::TerminalNotExact { .. }))
         );
         buy_low_sell_high()
-            .validate(&battery(), &prices(), &exact(1.0), TOL)
+            .validate(&battery(), &prices(), INITIAL, &exact(1.0), TOL)
             .expect("ends exactly at the target");
     }
 
@@ -822,7 +851,7 @@ mod tests {
             exclusive: false,
             ..Constraints::default()
         };
-        s.validate(&battery(), &prices(), &relaxed, TOL)
+        s.validate(&battery(), &prices(), INITIAL, &relaxed, TOL)
             .expect("allowed when not exclusive");
     }
 
@@ -847,11 +876,23 @@ mod tests {
     #[test]
     fn cycle_cap_at_the_limit_passes() {
         let s = buy_low_sell_high();
-        s.validate(&battery(), &prices(), &capped(CycleCap::Total(0.5)), TOL)
-            .expect("exactly at the cap");
+        s.validate(
+            &battery(),
+            &prices(),
+            INITIAL,
+            &capped(CycleCap::Total(0.5)),
+            TOL,
+        )
+        .expect("exactly at the cap");
         // The series lasts 2 h, so 6 cycles per day allows 6 · 2 / 24 = 0.5 cycles.
-        s.validate(&battery(), &prices(), &capped(CycleCap::PerDay(6.0)), TOL)
-            .expect("exactly at the pro rata cap");
+        s.validate(
+            &battery(),
+            &prices(),
+            INITIAL,
+            &capped(CycleCap::PerDay(6.0)),
+            TOL,
+        )
+        .expect("exactly at the pro rata cap");
         let v = violations(&s, capped(CycleCap::PerDay(5.9)));
         assert!(matches!(v[..], [Violation::CycleCapExceeded { .. }]));
     }
@@ -859,7 +900,13 @@ mod tests {
     #[test]
     fn zero_cycle_cap_allows_only_rounding() {
         schedule([0.0, 0.0], [0.0, 0.0])
-            .validate(&battery(), &prices(), &capped(CycleCap::Total(0.0)), TOL)
+            .validate(
+                &battery(),
+                &prices(),
+                INITIAL,
+                &capped(CycleCap::Total(0.0)),
+                TOL,
+            )
             .expect("idle schedule uses no cycles");
         let v = violations(&buy_low_sell_high(), capped(CycleCap::Total(0.0)));
         assert!(matches!(v[..], [Violation::CycleCapExceeded { .. }]));

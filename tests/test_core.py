@@ -16,7 +16,6 @@ BATTERY: dict[str, float] = {
     "efficiency": 0.81,
     "soc_min": 0.0,
     "soc_max": 1.0,
-    "soc_initial": 0.0,
     "degradation_cost": 0.0,
 }
 HOURLY = np.ones(2)
@@ -36,10 +35,12 @@ def battery(**overrides: float) -> _core.Battery:
 
 
 def solve(prices: list[float], **options: Unpack[Options]) -> _core.Schedule:
+    """Hourly prices, starting empty."""
     return _core.optimise_arrays(
         battery(),
         np.array(prices),
         np.ones(len(prices)),
+        initial_energy_mwh=0.0,
         currency="EUR",
         **options,
     )
@@ -64,9 +65,10 @@ def test_terminal_and_exclusive_options() -> None:
     assert exact.soc_mwh[-1] == pytest.approx(0.45)
     # A full battery at a negative price burns energy only when operation is not exclusive.
     burn = _core.optimise_arrays(
-        battery(soc_initial=1.0),
+        battery(),
         np.array([-50.0]),
         np.ones(1),
+        initial_energy_mwh=1.0,
         currency="EUR",
         exclusive=False,
     )
@@ -100,6 +102,7 @@ def test_price_error_is_value_error(
             battery(),
             np.array(prices),
             np.array(durations),
+            initial_energy_mwh=0.0,
             currency="EUR",
         )
 
@@ -123,12 +126,25 @@ def test_invalid_options_are_value_errors(options: Options) -> None:
 @pytest.mark.parametrize("currency", ["USD", "eur"])
 def test_unknown_currency_is_value_error(currency: str) -> None:
     with pytest.raises(ValueError, match="unknown currency"):
-        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency=currency)  # pyright: ignore[reportArgumentType]
+        _core.optimise_arrays(
+            battery(),
+            HOURLY,
+            HOURLY,
+            initial_energy_mwh=0.0,
+            currency=currency,  # pyright: ignore[reportArgumentType]
+        )
 
 
 def test_unknown_method_is_value_error() -> None:
     with pytest.raises(ValueError, match="unknown method"):
-        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency="EUR", method="dp")  # pyright: ignore[reportArgumentType]
+        _core.optimise_arrays(
+            battery(),
+            HOURLY,
+            HOURLY,
+            initial_energy_mwh=0.0,
+            currency="EUR",
+            method="dp",  # pyright: ignore[reportArgumentType]
+        )
 
 
 def test_infeasible_raises_optimise_error() -> None:
@@ -138,9 +154,23 @@ def test_infeasible_raises_optimise_error() -> None:
     assert not issubclass(voltarb.OptimiseError, ValueError)
 
 
-def test_currency_is_required() -> None:
-    with pytest.raises(TypeError):
-        _core.optimise_arrays(battery(), HOURLY, HOURLY)  # pyright: ignore[reportCallIssue]
+def test_currency_and_initial_energy_are_required() -> None:
+    with pytest.raises(TypeError, match="currency"):
+        _core.optimise_arrays(battery(), HOURLY, HOURLY, initial_energy_mwh=0.0)  # pyright: ignore[reportCallIssue]
+    with pytest.raises(TypeError, match="initial_energy_mwh"):
+        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency="EUR")  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize("initial", [-0.1, 1.1, math.nan])
+def test_initial_energy_outside_the_bounds_is_value_error(initial: float) -> None:
+    with pytest.raises(ValueError, match="initial energy"):
+        _core.optimise_arrays(
+            battery(),
+            HOURLY,
+            HOURLY,
+            initial_energy_mwh=initial,
+            currency="EUR",
+        )
 
 
 def test_prices_must_be_float64() -> None:
@@ -149,6 +179,7 @@ def test_prices_must_be_float64() -> None:
             battery(),
             np.array([1, 2]),
             HOURLY,
+            initial_energy_mwh=0.0,
             currency="EUR",
         )
 
@@ -161,7 +192,7 @@ def test_solve_releases_the_gil() -> None:
     worker = threading.Thread(
         target=_core.optimise_arrays,
         args=(battery(), prices, np.full(len(prices), 0.5)),
-        kwargs={"currency": "EUR"},
+        kwargs={"initial_energy_mwh": 0.0, "currency": "EUR"},
     )
     ticks = 0
     worker.start()

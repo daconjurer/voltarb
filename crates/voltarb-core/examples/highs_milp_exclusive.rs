@@ -146,7 +146,6 @@ fn part_2_a_day() {
         charge_efficiency: None,
         soc_min: 0.0,
         soc_max: 1.0,
-        soc_initial: 0.5,
         degradation_cost: Price::new(0.0),
     })
     .expect("valid battery");
@@ -157,7 +156,13 @@ fn part_2_a_day() {
     )
     .expect("valid prices");
     let start = Instant::now();
-    let schedule = optimise(&battery, &series, Method::Lp(LpOptions::default())).expect("solves");
+    let schedule = optimise(
+        &battery,
+        &series,
+        Energy::new(initial),
+        Method::Lp(LpOptions::default()),
+    )
+    .expect("solves");
     let voltarb_time = start.elapsed();
 
     let simultaneous = relaxed

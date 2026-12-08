@@ -80,7 +80,7 @@
 //! ```
 //!
 //! Each period links its two boundaries through the [energy balance](#energy-balance).
-//! `e0` must equal the battery's initial energy, and the last entry is what the [terminal condition](#terminal-condition) checks.
+//! `e0` must equal the run's initial energy, and the last entry is what the [terminal condition](#terminal-condition) checks.
 //!
 //! ## Energy balance
 //!

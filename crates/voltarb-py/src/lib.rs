@@ -28,7 +28,10 @@ fn value_error(e: impl std::fmt::Display) -> PyErr {
 fn optimise_error(e: voltarb_core::OptimiseError) -> PyErr {
     use voltarb_core::OptimiseError as E;
     match e {
-        E::InvalidMipGap(_) | E::InvalidTerminal(_) | E::InvalidCycleCap(_) => value_error(e),
+        E::InvalidInitialEnergy { .. }
+        | E::InvalidMipGap(_)
+        | E::InvalidTerminal(_)
+        | E::InvalidCycleCap(_) => value_error(e),
         E::Infeasible | E::Solver(_) | E::Internal(_) => OptimiseError::new_err(e.to_string()),
     }
 }
@@ -41,7 +44,7 @@ struct Battery(voltarb_core::Battery);
 impl Battery {
     #[new]
     #[pyo3(signature = (
-        *, capacity_mwh, power_mw, efficiency, soc_min, soc_max, soc_initial, degradation_cost,
+        *, capacity_mwh, power_mw, efficiency, soc_min, soc_max, degradation_cost,
         charge_efficiency = None,
     ))]
     #[allow(clippy::too_many_arguments)]
@@ -51,7 +54,6 @@ impl Battery {
         efficiency: f64,
         soc_min: f64,
         soc_max: f64,
-        soc_initial: f64,
         degradation_cost: f64,
         charge_efficiency: Option<f64>,
     ) -> PyResult<Self> {
@@ -62,7 +64,6 @@ impl Battery {
             charge_efficiency,
             soc_min,
             soc_max,
-            soc_initial,
             degradation_cost: Price::new(degradation_cost),
         })
         .map(Self)
@@ -132,7 +133,8 @@ fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
     }
 }
 
-/// Optimises `battery` over prices given per period, with each period's duration in hours.
+/// Optimises `battery` over prices given per period, with each period's duration in hours,
+/// starting with `initial_energy_mwh` stored in the cells.
 ///
 /// `currency` labels the prices, `"EUR"` or `"GBP"`; money in the result is in the same currency.
 /// With neither terminal argument the battery must end with at least its initial energy.
@@ -140,7 +142,7 @@ fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
 /// The solve runs with the GIL released.
 #[pyfunction]
 #[pyo3(signature = (
-    battery, prices, durations_h, *, currency, method = "lp", exclusive = true,
+    battery, prices, durations_h, *, initial_energy_mwh, currency, method = "lp", exclusive = true,
     terminal_value = None, terminal_exact_mwh = None, cycle_cap = None, mip_rel_gap = 1e-6,
 ))]
 #[allow(clippy::too_many_arguments)]
@@ -149,6 +151,7 @@ fn optimise_arrays(
     battery: &Battery,
     prices: PyReadonlyArray1<'_, f64>,
     durations_h: PyReadonlyArray1<'_, f64>,
+    initial_energy_mwh: f64,
     currency: &str,
     method: &str,
     exclusive: bool,
@@ -181,9 +184,9 @@ fn optimise_arrays(
         },
         mip_rel_gap,
     });
-    let battery = battery.0;
+    let (battery, initial) = (battery.0, Energy::new(initial_energy_mwh));
     let schedule = py
-        .detach(|| optimise(&battery, &series, method))
+        .detach(|| optimise(&battery, &series, initial, method))
         .map_err(optimise_error)?;
     Ok(Schedule::new(py, &schedule))
 }

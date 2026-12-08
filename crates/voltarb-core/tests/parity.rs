@@ -39,7 +39,6 @@ fn margins_match_the_shared_fixture() {
             charge_efficiency: b.get("charge_efficiency").and_then(Value::as_f64),
             soc_min: num("soc_min"),
             soc_max: num("soc_max"),
-            soc_initial: num("soc_initial"),
             degradation_cost: Price::new(num("degradation_cost")),
         })
         .expect("valid battery");
@@ -59,7 +58,12 @@ fn margins_match_the_shared_fixture() {
             },
             ..LpOptions::default()
         };
-        let m = *optimise(&battery, &prices, Method::Lp(options))
+        let initial = Energy::new(
+            case["initial_energy_mwh"]
+                .as_f64()
+                .expect("initial_energy_mwh"),
+        );
+        let m = *optimise(&battery, &prices, initial, Method::Lp(options))
             .expect("solves")
             .metrics();
 

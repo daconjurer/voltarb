@@ -34,7 +34,6 @@ class Battery:
     - `efficiency`: AC-to-AC round-trip efficiency, in (0, 1]. Not a DC or cell-level figure
       from a data sheet: those leave out inverter and transformer losses.
     - `soc_min`, `soc_max`: the allowed state of charge range, as fractions of capacity.
-    - `soc_initial`: the state of charge at the start, `soc_min` when not given.
     - `degradation_cost`: wear cost per MWh discharged from the cells.
     - `charge_efficiency`: the charge leg's efficiency, in [efficiency, 1]; the discharge leg is
       `efficiency / charge_efficiency`. When not given, losses are split evenly: both legs are
@@ -46,13 +45,10 @@ class Battery:
     efficiency: float
     soc_min: float = 0.0
     soc_max: float = 1.0
-    soc_initial: float | None = None
     degradation_cost: float = 0.0
     charge_efficiency: float | None = None
 
     def __post_init__(self) -> None:
-        if self.soc_initial is None:
-            object.__setattr__(self, "soc_initial", self.soc_min)
         _native(self)  # validates
 
 
@@ -64,9 +60,6 @@ def _native(battery: Battery) -> _core.Battery:
         efficiency=battery.efficiency,
         soc_min=battery.soc_min,
         soc_max=battery.soc_max,
-        soc_initial=battery.soc_min
-        if battery.soc_initial is None
-        else battery.soc_initial,
         degradation_cost=battery.degradation_cost,
         charge_efficiency=battery.charge_efficiency,
     )
@@ -105,6 +98,7 @@ def optimise(
     prices: Prices,
     method: Literal["lp"] = "lp",
     *,
+    initial_energy_mwh: float,
     currency: Currency,
     exclusive: bool = True,
     terminal: Terminal = "at_least_initial",
@@ -121,6 +115,9 @@ def optimise(
     The last period lasts as long as the others when the series has one resolution. With mixed
     resolutions, such as hourly then 15-minute, give its end as `period_end`.
 
+    - `initial_energy_mwh`: the energy stored in the cells at the start, within the battery's
+      SoC bounds. It belongs to the run, not the battery: a rolling backtest passes each
+      window's final energy, and a live run the level the battery reports.
     - `currency`: the currency of the prices, which the result's money is in.
     - `exclusive`: forbid charging and discharging in the same period.
     - `terminal`: what the battery must hold at the end, see `voltarb.terminal`.
@@ -137,6 +134,7 @@ def optimise(
         _native(battery),
         np.ascontiguousarray(price),
         duration_h,
+        initial_energy_mwh=initial_energy_mwh,
         currency=currency,
         method=method,
         exclusive=exclusive,

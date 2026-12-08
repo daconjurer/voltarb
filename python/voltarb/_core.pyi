@@ -24,7 +24,6 @@ class Battery:
         efficiency: float,
         soc_min: float,
         soc_max: float,
-        soc_initial: float,
         degradation_cost: float,
         charge_efficiency: float | None = None,
     ) -> Battery: ...
@@ -63,6 +62,7 @@ def optimise_arrays(
     prices: npt.NDArray[np.float64],
     durations_h: npt.NDArray[np.float64],
     *,
+    initial_energy_mwh: float,
     currency: Literal["EUR", "GBP"],
     method: Literal["lp"] = "lp",
     exclusive: bool = True,
@@ -71,4 +71,4 @@ def optimise_arrays(
     cycle_cap: float | None = None,
     mip_rel_gap: float = 1e-6,
 ) -> Schedule:
-    """Optimises `battery` over prices given per period, with durations in hours."""
+    """Optimises `battery` from `initial_energy_mwh` stored, over prices given per period."""
