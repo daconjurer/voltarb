@@ -6,6 +6,8 @@ build-backend = "maturin"
 name = "voltarb"
 description = "Battery arbitrage optimiser"
 requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
 dynamic = ["version"]
 dependencies = [
     "numpy>=2.1",
@@ -23,11 +25,13 @@ plot = [
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "griffe>=2.4.1",
     "hypothesis>=6.170.16",
     "ipykernel>=7.4.0",
     "matplotlib>=3.11.2",
     "maturin>=1.16.0",
     "mypy>=2.4.1",
+    "nbconvert>=7.17.2",
     "nbmake>=1.5.5",
     "pandas>=3.1.1",
     "pandas-stubs>=3.1.0.261029",

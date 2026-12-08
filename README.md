@@ -39,7 +39,11 @@ Each timestamp is the start of a period that lasts until the next one, and must 
 The initial energy belongs to the run, so chaining runs passes one run's final energy into the next.
 Options cover the end-of-run condition (`terminal`), a warranty cycle limit (`cycle_cap`) and exclusive operation (`exclusive`); see `help(va.optimise)`.
 
-[`notebooks/01-quickstart.ipynb`](notebooks/01-quickstart.ipynb) walks through a two-day example with plots and a cycle limit.
+The [quickstart](https://daconjurer.github.io/voltarb/book/quickstart-python.html) walks through a two-day example with plots and a cycle limit, from [`notebooks/01-quickstart.ipynb`](https://github.com/daconjurer/voltarb/blob/main/notebooks/01-quickstart.ipynb).
+
+## Documentation
+
+The [guide](https://daconjurer.github.io/voltarb/book/) covers the concepts, conventions and optimisation model, with the [Python API](https://daconjurer.github.io/voltarb/book/python/) and [Rust API](https://daconjurer.github.io/voltarb/api/rust/voltarb_core/) reference.
 
 ## Development
 
@@ -64,6 +68,13 @@ uv run python -m mypy.stubtest voltarb._core  # the stub matches the compiled mo
 
 `uv sync` and `uv run` rebuild the extension whenever the Rust sources change.
 
+The project site (landing page, guide and API reference) builds into `dist/voltarb`, with every link checked:
+
+```sh
+scripts/build-site.sh      # needs mdbook, lychee and pnpm as well
+python3 -m http.server -d dist   # then open http://localhost:8000/voltarb/
+```
+
 ## Examples
 
 The optimiser on a realistic battery over one day, against the same battery limited to one cycle and an ideal one:
@@ -80,3 +91,7 @@ cargo run -p voltarb-core --example highs_milp_exclusive  # why binaries, and ho
 ```
 
 Set `HIGHS_LOG=1` to see the solver's own log.
+
+## Licence
+
+MIT, see [`LICENSE`](https://github.com/daconjurer/voltarb/blob/main/LICENSE).
