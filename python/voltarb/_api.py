@@ -119,7 +119,9 @@ def optimise(
       SoC bounds. It belongs to the run, not the battery: a rolling backtest passes each
       window's final energy, and a live run the level the battery reports.
     - `currency`: the currency of the prices, which the result's money is in.
-    - `exclusive`: forbid charging and discharging in the same period.
+    - `exclusive`: forbid charging and discharging in the same period. A single battery cannot do
+      both, so turn it off only to bound what the constraint costs, or for a site of several
+      units where one can charge while another discharges.
     - `terminal`: what the battery must hold at the end, see `voltarb.terminal`.
     - `cycle_cap`: at most this many equivalent full cycles per day, averaged over the series.
 
