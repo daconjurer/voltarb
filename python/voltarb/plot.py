@@ -53,7 +53,8 @@ def schedule(result: Result) -> Figure:
     ax_power.stairs(-charge, edges, fill=True, color="tab:red", label="Charging")
     ax_power.axhline(0, color="black", linewidth=0.5)
     ax_power.set_ylabel("Power (MW)")
-    ax_power.legend(loc="upper right")
+    # Outside the axes, so it never covers a bar.
+    ax_power.legend(loc="upper left", bbox_to_anchor=(1.0, 1.0))
 
     soc = [result.soc_start_mwh, *df["soc_mwh"].to_list()]
     ax_soc.plot(edges, soc, color="tab:orange")

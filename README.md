@@ -4,6 +4,43 @@ Battery energy storage arbitrage optimiser: a Rust core with Python bindings.
 
 Work in progress.
 
+## Install
+
+voltarb is not on PyPI yet.
+Install it from a checkout; building the extension needs a [Rust toolchain](https://rustup.rs) and Python 3.13 or newer:
+
+```sh
+pip install ".[plot]"      # or ".[plot,pandas]" to pass pandas prices
+```
+
+## Usage
+
+```python
+from datetime import UTC, datetime, timedelta
+
+import polars as pl
+import voltarb as va
+
+start = datetime(2026, 6, 1, tzinfo=UTC)
+prices = pl.DataFrame(
+    {
+        "timestamp": [start + timedelta(hours=h) for h in range(4)],
+        "price": [40.0, 25.0, 110.0, 90.0],  # per MWh
+    },
+)
+battery = va.Battery(capacity_mwh=100.0, power_mw=50.0, efficiency=0.88)
+result = va.optimise(battery, prices, initial_energy_mwh=0.0, currency="GBP")
+print(result.net_margin, result.cycles)
+result.schedule  # one row per period: charge, discharge, stored energy, margin
+va.plot.schedule(result)  # needs the plot extra
+```
+
+Each timestamp is the start of a period that lasts until the next one, and must be time zone aware.
+The initial energy belongs to the run, so chaining runs passes one run's final energy into the next.
+Options cover the end-of-run condition (`terminal`), a warranty cycle limit (`cycle_cap`) and exclusive operation (`exclusive`); see `help(va.optimise)`.
+
+[`notebooks/01-quickstart.ipynb`](notebooks/01-quickstart.ipynb) walks through a two-day example with plots and a cycle limit.
+
 ## Development
 
 ```sh

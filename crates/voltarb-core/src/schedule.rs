@@ -60,6 +60,7 @@ pub struct Constraints {
     /// Condition on the energy stored at the end of the horizon.
     pub terminal: Terminal,
     /// Forbid charge and discharge in the same period, see [exclusive operation](crate::glossary#exclusive-operation).
+    /// A single battery cannot do both, so `false` is for bounding the constraint's cost or for multi-unit sites.
     pub exclusive: bool,
     /// Optional warranty limit on cycles; `None` means no limit.
     pub cycle_cap: Option<CycleCap>,

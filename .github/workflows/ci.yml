@@ -68,3 +68,35 @@ jobs:
       # The hand-written stub must match the compiled module's signatures.
       - run: uv run python -m mypy.stubtest voltarb._core
       - run: uv run pytest
+      # The quickstart notebook runs end to end, so it cannot rot.
+      - run: uv run pytest --nbmake notebooks
+
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: ./.github/actions/rust-cache
+      - run: uv build --wheel --out-dir dist
+      # A fresh environment with only the wheel and its runtime dependencies: no dev tools,
+      # no extras, no source tree on the path.
+      - run: uv venv --python 3.13 /tmp/fresh
+      - run: uv pip install --python /tmp/fresh/bin/python dist/*.whl
+      - working-directory: /tmp
+        run: |
+          /tmp/fresh/bin/python - <<'PY'
+          from datetime import UTC, datetime, timedelta
+
+          import polars as pl
+          import voltarb as va
+
+          start = datetime(2026, 6, 1, tzinfo=UTC)
+          prices = pl.DataFrame(
+              {"timestamp": [start + timedelta(hours=h) for h in range(4)],
+               "price": [40.0, 25.0, 110.0, 90.0]},
+          )
+          battery = va.Battery(capacity_mwh=100.0, power_mw=50.0, efficiency=0.88)
+          result = va.optimise(battery, prices, initial_energy_mwh=0.0, currency="GBP")
+          assert result.net_margin > 0, result
+          print(va.__version__, result.net_margin)
+          PY

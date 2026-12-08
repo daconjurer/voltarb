@@ -95,6 +95,8 @@
 //!
 //! Forbidding charge and discharge in the same period.
 //! At negative prices an unconstrained optimiser can profit by doing both at once, burning energy through losses; exclusive operation rules that out.
+//! A single battery cannot charge and discharge at once, so turning it off is not a realistic mode for one.
+//! It is for an upper bound on what the constraint costs, or for an aggregated site where one unit charges while another discharges.
 //!
 //! ## Equivalent full cycle
 //!
