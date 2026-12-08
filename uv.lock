@@ -1019,7 +1019,7 @@ provides-extras = ["pandas", "plot"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "basedpyright", specifier = ">=1.40.2" },
+    { name = "basedpyright", specifier = ">=1.40.2,<2.0.0" },
     { name = "hypothesis", specifier = ">=6.170.16" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "maturin", specifier = ">=1.16.0" },
@@ -1027,5 +1027,5 @@ dev = [
     { name = "pandas", specifier = ">=3.1.1" },
     { name = "pandas-stubs", specifier = ">=3.1.0.261029" },
     { name = "pytest", specifier = ">=9.2.0" },
-    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "ruff", specifier = ">=0.17.6,<0.18.0" },
 ]
