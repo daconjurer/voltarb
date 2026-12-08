@@ -260,6 +260,29 @@ def test_cycle_cap() -> None:
         )
 
 
+def test_negative_prices_never_charge_and_discharge_at_once() -> None:
+    # Losses but no wear, and five hours of negative prices: cycling energy through the
+    # losses would be paid for, so only exclusive operation stops it.
+    battery = va.Battery(100.0, 50.0, 0.88, soc_min=0.05, soc_max=0.95)
+    prices = frame([-50.0] * 10 + [60.0] * 38, step=timedelta(minutes=30))
+
+    def overlapping(*, exclusive: bool) -> int:
+        s = va.optimise(
+            battery,
+            prices,
+            initial_energy_mwh=50.0,
+            currency="GBP",
+            exclusive=exclusive,
+        ).schedule
+        return s.filter(
+            (pl.col("charge_mw") > 1e-6) & (pl.col("discharge_mw") > 1e-6),
+        ).height
+
+    assert overlapping(exclusive=True) == 0  # the default
+    # Without the constraint the optimiser does burn energy, so the check above can fail.
+    assert overlapping(exclusive=False) > 0
+
+
 def test_terminal_options() -> None:
     full = 1.0  # MWh: the battery starts full
     prices = frame([50.0, 50.0])

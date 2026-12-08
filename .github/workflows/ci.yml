@@ -48,6 +48,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo run -p voltarb-core --example arbitrage_day --locked
 
   python:
     strategy:
