@@ -25,12 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v7
-        with:
-          # pyo3's build script, run by cargo doc, needs an interpreter at least as new as the
-          # abi3 floor.
-          python-version: "3.13"
       - uses: astral-sh/setup-uv@v10.3.3
+      # uv builds the extension, which book/generate.py imports for the API reference.
       - uses: ./.github/actions/rust-cache
       # Installs the pnpm version pinned in site/package.json.
       - uses: pnpm/action-setup@v6.1.1

@@ -7,4 +7,4 @@ What the solver optimises, with `P` the power rating, `E` the capacity, `η_c` a
 [terminal condition]: concepts.md#terminal-condition
 [cycle cap]: concepts.md#cycle-cap
 [exclusive]: concepts.md#exclusive-operation
-[`Terminal::Value`]: ../api/rust/voltarb_core/schedule/enum.Terminal.html#variant.Value
+[`Terminal::Value`]: rust.md#solving

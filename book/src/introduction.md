@@ -13,4 +13,4 @@ That makes it an upper bound on what any trading strategy could earn on those pr
 
 - [Python quickstart](quickstart-python.md) or [Rust quickstart](quickstart-rust.md) to run it.
 - [Concepts](concepts.md) for the terms, [Conventions](conventions.md) for signs and units, and [the optimisation model](model.md) for the maths.
-- The [Python API](python/index.md) and the [Rust API](rust-api.md) for every function and type.
+- The [Python API](python/index.md) and the [Rust API](rust.md) reference.

@@ -18,4 +18,4 @@
 - [Python API](python/index.md)
   - [voltarb.terminal](python/terminal.md)
   - [voltarb.plot](python/plot.md)
-- [Rust API](rust-api.md)
+- [Rust API](rust.md)

@@ -43,7 +43,7 @@ The [quickstart](https://daconjurer.github.io/voltarb/book/quickstart-python.htm
 
 ## Documentation
 
-The [guide](https://daconjurer.github.io/voltarb/book/) covers the concepts, conventions and optimisation model, with the [Python API](https://daconjurer.github.io/voltarb/book/python/) and [Rust API](https://daconjurer.github.io/voltarb/api/rust/voltarb_core/) reference.
+The [guide](https://daconjurer.github.io/voltarb/book/) covers the concepts, conventions and optimisation model, with the [Python API](https://daconjurer.github.io/voltarb/book/python/) and [Rust API](https://daconjurer.github.io/voltarb/book/rust.html) reference.
 
 ## Development
 
