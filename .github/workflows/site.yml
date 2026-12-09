@@ -1,0 +1,69 @@
+name: Site
+
+# Builds the project site and checks its links on every pull request; deploys it to GitHub
+# Pages from main. scripts/build-site.sh is the same build, run locally.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  MDBOOK_VERSION: 0.5.4
+  LYCHEE_VERSION: 0.24.2
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v10.3.3
+      # uv builds the extension, which book/generate.py imports for the API reference.
+      - uses: ./.github/actions/rust-cache
+      # Installs the pnpm version pinned in site/package.json.
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          package_json_file: site/package.json
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@${{ env.MDBOOK_VERSION }}
+      - name: Install lychee
+        working-directory: ${{ runner.temp }}
+        run: |
+          base=https://github.com/lycheeverse/lychee/releases/download/lychee-v$LYCHEE_VERSION
+          name=lychee-x86_64-unknown-linux-gnu
+          curl -sSfLO "$base/$name.tar.gz"
+          curl -sSfL "$base/$name.tar.gz.sha256" | sha256sum -c -
+          tar xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: scripts/build-site.sh
+      - uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: dist/voltarb
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1

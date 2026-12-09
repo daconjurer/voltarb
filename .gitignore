@@ -4,3 +4,8 @@ docs/internal/
 __pycache__/
 /python/voltarb/*.so
 /python/voltarb/*.pyd
+/site/node_modules/
+/site/dist/
+/site/.astro/
+/dist/
+.ipynb_checkpoints/

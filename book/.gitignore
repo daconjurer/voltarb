@@ -1,0 +1,5 @@
+# Built output, and the chapters generate.py writes from code.
+/build/
+/src/python/
+/src/quickstart-python.md
+/src/quickstart_files/
