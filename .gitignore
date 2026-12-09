@@ -8,3 +8,4 @@ __pycache__/
 /site/dist/
 /site/.astro/
 /dist/
+.ipynb_checkpoints/
