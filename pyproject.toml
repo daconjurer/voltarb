@@ -22,7 +22,7 @@ plot = [
 
 [dependency-groups]
 dev = [
-    "basedpyright>=1.40.2",
+    "basedpyright>=1.40.2,<2.0.0",
     "hypothesis>=6.170.16",
     "ipykernel>=7.4.0",
     "matplotlib>=3.11.2",
@@ -32,7 +32,7 @@ dev = [
     "pandas>=3.1.1",
     "pandas-stubs>=3.1.0.261029",
     "pytest>=9.2.0",
-    "ruff>=0.17.6",
+    "ruff>=0.17.6,<0.18.0",
 ]
 
 [tool.maturin]
