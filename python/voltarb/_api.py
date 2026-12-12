@@ -129,11 +129,12 @@ def optimise(
     problem with no feasible schedule raises `voltarb.OptimiseError`.
     """
     frame = _price_frame(prices)
-    duration_h = _durations_h(frame["timestamp"], period_end)
+    starts_us, duration_h = _periods(frame["timestamp"], period_end)
     price = frame["price"].cast(pl.Float64).to_numpy()
     terminal_value, terminal_exact_mwh = _terminal(terminal)
     s = _core.optimise_arrays(
         _native(battery),
+        starts_us,
         np.ascontiguousarray(price),
         duration_h,
         initial_energy_mwh=initial_energy_mwh,
@@ -207,11 +208,14 @@ def _pandas_frame(prices: pd.Series[float]) -> pl.DataFrame:
     return pl.DataFrame([timestamps, price])
 
 
-def _durations_h(
+def _periods(
     timestamps: pl.Series,
     period_end: datetime | None,
-) -> np.ndarray[tuple[int], np.dtype[np.float64]]:
-    """Each period's length in hours, from the gaps between consecutive starts."""
+) -> tuple[
+    np.ndarray[tuple[int], np.dtype[np.int64]],
+    np.ndarray[tuple[int], np.dtype[np.float64]],
+]:
+    """Each period's UTC start in microseconds, and its length in hours up to the next start."""
     dtype = timestamps.dtype
     if not isinstance(dtype, pl.Datetime):
         msg = f"timestamps must be datetimes, got {dtype}"
@@ -231,10 +235,12 @@ def _durations_h(
         msg = "timestamps must be sorted in ascending order"
         raise ValueError(msg)
     last = _last_step_us(utc, steps, period_end)
-    return (
+    starts_us = utc.dt.epoch("us").to_numpy()
+    duration_h = (
         steps.append(pl.Series([last], dtype=pl.Int64)).cast(pl.Float64).to_numpy()
         / _MICROSECONDS_PER_HOUR
     )
+    return starts_us, duration_h
 
 
 def _last_step_us(utc: pl.Series, steps: pl.Series, period_end: datetime | None) -> int:

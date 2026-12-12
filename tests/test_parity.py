@@ -31,11 +31,18 @@ CASES: list[Case] = json.loads(FIXTURE.read_text())["cases"]
 REL_TOL = 1e-9
 
 
+def _starts_us(durations_h: list[float]) -> np.ndarray:
+    """Period starts in microseconds from the Unix epoch, laid end to end like the Rust test."""
+    ends = np.cumsum(np.rint(np.array(durations_h) * 3_600_000_000)).astype(np.int64)
+    return np.concatenate(([0], ends[:-1])).astype(np.int64)
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_margins_match_rust(case: Case) -> None:
     battery = _core.Battery(**case["battery"])
     schedule = _core.optimise_arrays(
         battery,
+        _starts_us(case["durations_h"]),
         np.array(case["prices"]),
         np.array(case["durations_h"]),
         initial_energy_mwh=case["initial_energy_mwh"],

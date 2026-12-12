@@ -15,6 +15,9 @@
 [`Battery::new`]: #the-battery
 [`PriceSeries`]: #prices
 [`Currency`]: #prices
+[`PriceSeries::contiguous`]: #prices
+[`PriceSeries::new`]: #prices
+[`PriceError::Gap`]: #errors
 [`Schedule`]: #schedules
 [`ScheduleMetrics`]: #schedules
 [`Schedule::metrics`]: #schedules
@@ -25,6 +28,7 @@
 [`Duration`]: #units
 [`Price`]: #units
 [`Money`]: #units
+[`Timestamp`]: #units
 [`BatteryError`]: #errors
 [`PriceError`]: #errors
 [`ScheduleError`]: #errors

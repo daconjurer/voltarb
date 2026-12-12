@@ -5,7 +5,7 @@
 use serde_json::Value;
 use voltarb_core::{
     Battery, BatteryParams, Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Method,
-    Power, Price, PriceSeries, optimise,
+    Power, Price, PriceSeries, Timestamp, optimise,
 };
 
 /// Tight enough to call the two results the same, loose enough for HiGHS differing in the last
@@ -42,7 +42,8 @@ fn margins_match_the_shared_fixture() {
             degradation_cost: Price::new(num("degradation_cost")),
         })
         .expect("valid battery");
-        let prices = PriceSeries::new(
+        let prices = PriceSeries::contiguous(
+            Timestamp::from_micros(0),
             f64s(&case["prices"]).into_iter().map(Price::new).collect(),
             f64s(&case["durations_h"])
                 .into_iter()

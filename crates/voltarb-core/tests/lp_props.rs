@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use voltarb_core::lp::VALIDATE_TOL;
 use voltarb_core::{
     Battery, BatteryParams, Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Power,
-    Price, PriceSeries, Schedule, optimise_lp,
+    Price, PriceSeries, Schedule, Timestamp, optimise_lp,
 };
 
 /// Random battery parameters, and an initial energy anywhere within their SoC bounds.
@@ -46,7 +46,8 @@ fn price_series() -> impl Strategy<Value = PriceSeries> {
             .into_iter()
             .map(|(p, m)| (Price::new(p), Duration::from_minutes(m)))
             .unzip();
-        PriceSeries::new(prices, durations, Currency::Eur).expect("valid prices")
+        PriceSeries::contiguous(Timestamp::from_micros(0), prices, durations, Currency::Eur)
+            .expect("valid prices")
     })
 }
 
@@ -138,6 +139,7 @@ proptest! {
         let b = Battery::new(BatteryParams { degradation_cost: Price::new(0.0), ..params })
             .expect("valid battery");
         let scaled = PriceSeries::new(
+            prices.starts().to_vec(),
             prices.prices().iter().map(|&p| p * scale).collect(),
             prices.durations().to_vec(),
             prices.currency(),

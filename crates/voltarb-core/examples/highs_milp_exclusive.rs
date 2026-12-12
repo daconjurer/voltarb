@@ -19,7 +19,7 @@ use std::time::Instant;
 use good_lp::{Expression, ProblemVariables, Solution, SolverModel, constraint, highs, variable};
 use voltarb_core::{
     Battery, BatteryParams, Currency, Duration, Energy, LpOptions, Method, Power, Price,
-    PriceSeries, optimise,
+    PriceSeries, Timestamp, optimise,
 };
 
 const CAPACITY_MWH: f64 = 2.0;
@@ -149,7 +149,8 @@ fn part_2_a_day() {
         degradation_cost: Price::new(0.0),
     })
     .expect("valid battery");
-    let series = PriceSeries::new(
+    let series = PriceSeries::contiguous(
+        Timestamp::from_micros(0),
         prices.iter().copied().map(Price::new).collect(),
         vec![Duration::from_hours(1.0); prices.len()],
         Currency::Eur,

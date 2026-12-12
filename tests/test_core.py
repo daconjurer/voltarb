@@ -19,6 +19,16 @@ BATTERY: dict[str, float] = {
     "degradation_cost": 0.0,
 }
 HOURLY = np.ones(2)
+HOUR_US = 3_600_000_000
+
+
+def starts(durations_h: np.ndarray) -> np.ndarray:
+    """Period starts in microseconds from the Unix epoch, laid end to end."""
+    ends = np.cumsum(np.rint(durations_h * HOUR_US)).astype(np.int64)
+    return np.concatenate(([0], ends[:-1])).astype(np.int64)
+
+
+HOURLY_STARTS = starts(HOURLY)
 
 
 class Options(TypedDict, total=False):
@@ -38,6 +48,7 @@ def solve(prices: list[float], **options: Unpack[Options]) -> _core.Schedule:
     """Hourly prices, starting empty."""
     return _core.optimise_arrays(
         battery(),
+        starts(np.ones(len(prices))),
         np.array(prices),
         np.ones(len(prices)),
         initial_energy_mwh=0.0,
@@ -66,6 +77,7 @@ def test_terminal_and_exclusive_options() -> None:
     # A full battery at a negative price burns energy only when operation is not exclusive.
     burn = _core.optimise_arrays(
         battery(),
+        starts(np.ones(1)),
         np.array([-50.0]),
         np.ones(1),
         initial_energy_mwh=1.0,
@@ -100,8 +112,37 @@ def test_price_error_is_value_error(
     with pytest.raises(ValueError):
         _core.optimise_arrays(
             battery(),
+            np.arange(len(prices), dtype=np.int64) * HOUR_US,
             np.array(prices),
             np.array(durations),
+            initial_energy_mwh=0.0,
+            currency="EUR",
+        )
+
+
+def test_gap_is_value_error_naming_the_times() -> None:
+    # 01:00 is missing, so the 00:00 period ends an hour before the next one starts.
+    with pytest.raises(
+        ValueError,
+        match="period 0 ends at 1970-01-01T01:00:00Z but the next starts at 1970-01-01T02:00:00Z",
+    ):
+        _core.optimise_arrays(
+            battery(),
+            np.array([0, 2 * HOUR_US], dtype=np.int64),
+            np.array([20.0, 100.0]),
+            HOURLY,
+            initial_energy_mwh=0.0,
+            currency="EUR",
+        )
+
+
+def test_unsorted_starts_are_value_error() -> None:
+    with pytest.raises(ValueError, match="not after the previous start"):
+        _core.optimise_arrays(
+            battery(),
+            np.array([HOUR_US, 0], dtype=np.int64),
+            np.array([20.0, 100.0]),
+            HOURLY,
             initial_energy_mwh=0.0,
             currency="EUR",
         )
@@ -128,6 +169,7 @@ def test_unknown_currency_is_value_error(currency: str) -> None:
     with pytest.raises(ValueError, match="unknown currency"):
         _core.optimise_arrays(
             battery(),
+            HOURLY_STARTS,
             HOURLY,
             HOURLY,
             initial_energy_mwh=0.0,
@@ -139,6 +181,7 @@ def test_unknown_method_is_value_error() -> None:
     with pytest.raises(ValueError, match="unknown method"):
         _core.optimise_arrays(
             battery(),
+            HOURLY_STARTS,
             HOURLY,
             HOURLY,
             initial_energy_mwh=0.0,
@@ -156,9 +199,15 @@ def test_infeasible_raises_optimise_error() -> None:
 
 def test_currency_and_initial_energy_are_required() -> None:
     with pytest.raises(TypeError, match="currency"):
-        _core.optimise_arrays(battery(), HOURLY, HOURLY, initial_energy_mwh=0.0)  # pyright: ignore[reportCallIssue]
+        _core.optimise_arrays(
+            battery(),
+            HOURLY_STARTS,
+            HOURLY,
+            HOURLY,
+            initial_energy_mwh=0.0,
+        )  # pyright: ignore[reportCallIssue]
     with pytest.raises(TypeError, match="initial_energy_mwh"):
-        _core.optimise_arrays(battery(), HOURLY, HOURLY, currency="EUR")  # pyright: ignore[reportCallIssue]
+        _core.optimise_arrays(battery(), HOURLY_STARTS, HOURLY, HOURLY, currency="EUR")  # pyright: ignore[reportCallIssue]
 
 
 @pytest.mark.parametrize("initial", [-0.1, 1.1, math.nan])
@@ -166,6 +215,7 @@ def test_initial_energy_outside_the_bounds_is_value_error(initial: float) -> Non
     with pytest.raises(ValueError, match="initial energy"):
         _core.optimise_arrays(
             battery(),
+            HOURLY_STARTS,
             HOURLY,
             HOURLY,
             initial_energy_mwh=initial,
@@ -177,6 +227,7 @@ def test_prices_must_be_float64() -> None:
     with pytest.raises(TypeError):
         _core.optimise_arrays(
             battery(),
+            HOURLY_STARTS,
             np.array([1, 2]),
             HOURLY,
             initial_energy_mwh=0.0,
@@ -191,7 +242,12 @@ def test_solve_releases_the_gil() -> None:
     prices = np.random.default_rng(0).normal(60.0, 30.0, 17_520)
     worker = threading.Thread(
         target=_core.optimise_arrays,
-        args=(battery(), prices, np.full(len(prices), 0.5)),
+        args=(
+            battery(),
+            starts(np.full(len(prices), 0.5)),
+            prices,
+            np.full(len(prices), 0.5),
+        ),
         kwargs={"initial_energy_mwh": 0.0, "currency": "EUR"},
     )
     ticks = 0
