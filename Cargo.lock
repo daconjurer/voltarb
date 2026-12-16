@@ -229,9 +229,9 @@ checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "good_lp"
-version = "1.15.3"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4255eb1d65eea322f73a326038f2bcec19dae13ca50fa557da19b03274b4d56"
+checksum = "c1f37ada962c3559962a0b4a707b5530437bee82397d2540c6c50fd0a8002d3c"
 dependencies = [
  "fnv",
  "highs",
