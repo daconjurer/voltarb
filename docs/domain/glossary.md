@@ -53,6 +53,7 @@ Charging is not charged, so one full cycle is costed once.
 
 One interval of a [`PriceSeries`], with a single price and a duration `Δ` in hours.
 Durations may differ between periods (60, 30 or 15 minutes).
+Each period starts where the one before it ends, so a missing period is an error rather than a longer period.
 
 ## Settlement period
 

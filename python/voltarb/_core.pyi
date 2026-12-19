@@ -59,6 +59,7 @@ class Schedule:
 
 def optimise_arrays(
     battery: Battery,
+    starts_us: npt.NDArray[np.int64],
     prices: npt.NDArray[np.float64],
     durations_h: npt.NDArray[np.float64],
     *,
@@ -71,4 +72,8 @@ def optimise_arrays(
     cycle_cap: float | None = None,
     mip_rel_gap: float = 1e-6,
 ) -> Schedule:
-    """Optimises `battery` from `initial_energy_mwh` stored, over prices given per period."""
+    """Optimises `battery` from `initial_energy_mwh` stored, over prices given per period.
+
+    `starts_us` is each period's start in microseconds since the Unix epoch, UTC; periods must
+    join up, or a `ValueError` names the first gap.
+    """

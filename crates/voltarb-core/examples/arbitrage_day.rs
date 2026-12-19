@@ -21,7 +21,7 @@ use std::error::Error;
 
 use voltarb_core::{
     Battery, BatteryParams, Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Method,
-    Power, Price, PriceSeries, Schedule, ScheduleMetrics, optimise,
+    Power, Price, PriceSeries, Schedule, ScheduleMetrics, Timestamp, optimise,
 };
 
 /// GBP/MWh for each half-hour from 00:00.
@@ -80,7 +80,8 @@ fn line(time: &str, price: &str, cells: [&str; 9]) {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let prices = PriceSeries::new(
+    let prices = PriceSeries::contiguous(
+        Timestamp::from_micros(1_780_272_000_000_000), // 2026-06-01T00:00:00Z
         PRICES.iter().copied().map(Price::new).collect(),
         vec![Duration::from_hours(PERIOD_HOURS); PRICES.len()],
         Currency::Gbp,

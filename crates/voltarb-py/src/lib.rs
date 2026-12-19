@@ -10,7 +10,7 @@ use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use voltarb_core::{
     Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Method, Power, Price,
-    PriceSeries, Terminal, optimise,
+    PriceSeries, Terminal, Timestamp, optimise,
 };
 
 create_exception!(
@@ -133,8 +133,9 @@ fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
     }
 }
 
-/// Optimises `battery` over prices given per period, with each period's duration in hours,
-/// starting with `initial_energy_mwh` stored in the cells.
+/// Optimises `battery` over prices given per period, with each period's start in microseconds
+/// since the Unix epoch (UTC) and its duration in hours, starting with `initial_energy_mwh` stored
+/// in the cells. Periods must join up: each must end where the next starts.
 ///
 /// `currency` labels the prices, `"EUR"` or `"GBP"`; money in the result is in the same currency.
 /// With neither terminal argument the battery must end with at least its initial energy.
@@ -142,13 +143,14 @@ fn terminal(value: Option<f64>, exact_mwh: Option<f64>) -> PyResult<Terminal> {
 /// The solve runs with the GIL released.
 #[pyfunction]
 #[pyo3(signature = (
-    battery, prices, durations_h, *, initial_energy_mwh, currency, method = "lp", exclusive = true,
+    battery, starts_us, prices, durations_h, *, initial_energy_mwh, currency, method = "lp", exclusive = true,
     terminal_value = None, terminal_exact_mwh = None, cycle_cap = None, mip_rel_gap = 1e-6,
 ))]
 #[allow(clippy::too_many_arguments)]
 fn optimise_arrays(
     py: Python<'_>,
     battery: &Battery,
+    starts_us: PyReadonlyArray1<'_, i64>,
     prices: PyReadonlyArray1<'_, f64>,
     durations_h: PyReadonlyArray1<'_, f64>,
     initial_energy_mwh: f64,
@@ -166,6 +168,12 @@ fn optimise_arrays(
         )));
     }
     let series = PriceSeries::new(
+        starts_us
+            .as_array()
+            .iter()
+            .copied()
+            .map(Timestamp::from_micros)
+            .collect(),
         prices.as_array().iter().copied().map(Price::new).collect(),
         durations_h
             .as_array()

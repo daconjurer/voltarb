@@ -4,7 +4,7 @@ use std::time::{Duration as WallTime, Instant};
 use voltarb_core::lp::VALIDATE_TOL;
 use voltarb_core::{
     Battery, BatteryParams, Constraints, Currency, Duration, Energy, LpOptions, Power, Price,
-    PriceSeries, optimise_lp,
+    PriceSeries, Timestamp, optimise_lp,
 };
 
 /// 365 days of 48 half-hours: daily morning and evening peaks, a winter premium,
@@ -30,8 +30,13 @@ fn synthetic_year() -> PriceSeries {
         })
         .collect::<Vec<_>>();
     let n = prices.len();
-    PriceSeries::new(prices, vec![Duration::from_minutes(30.0); n], Currency::Gbp)
-        .expect("valid prices")
+    PriceSeries::contiguous(
+        Timestamp::from_micros(0),
+        prices,
+        vec![Duration::from_minutes(30.0); n],
+        Currency::Gbp,
+    )
+    .expect("valid prices")
 }
 
 #[test]

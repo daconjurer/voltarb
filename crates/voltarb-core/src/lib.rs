@@ -26,7 +26,7 @@ pub use prices::{Currency, PriceError, PriceSeries};
 pub use schedule::{
     Constraints, CycleCap, Schedule, ScheduleError, ScheduleMetrics, Terminal, Violation,
 };
-pub use units::{Duration, Energy, Money, Power, Price};
+pub use units::{Duration, Energy, Money, Power, Price, Timestamp};
 
 /// How [`optimise`] solves for a schedule.
 #[derive(Debug, Clone, Copy, PartialEq)]

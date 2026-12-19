@@ -6,7 +6,7 @@ use std::error::Error;
 
 use voltarb_core::{
     Battery, BatteryParams, Currency, Duration, Energy, LpOptions, Method, Power, Price,
-    PriceSeries, optimise,
+    PriceSeries, Timestamp, optimise,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -20,8 +20,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         soc_max: 1.0,
         degradation_cost: Price::new(5.0),
     })?;
-    // GBP/MWh for four hours; each period carries its own duration.
-    let prices = PriceSeries::new(
+    // GBP/MWh for four hours from 2026-06-01T00:00:00Z, given in microseconds since the Unix
+    // epoch. `contiguous` lays the periods end to end; `PriceSeries::new` takes each start instead
+    // and rejects periods that do not join up.
+    let prices = PriceSeries::contiguous(
+        Timestamp::from_micros(1_780_272_000_000_000),
         [40.0, 25.0, 110.0, 90.0].map(Price::new).to_vec(),
         vec![Duration::from_hours(1.0); 4],
         Currency::Gbp,

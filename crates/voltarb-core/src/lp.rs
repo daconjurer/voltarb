@@ -266,7 +266,7 @@ mod tests {
     use crate::battery::BatteryParams;
     use crate::prices::Currency;
     use crate::schedule::CycleCap;
-    use crate::units::Price;
+    use crate::units::{Price, Timestamp};
 
     /// `capacity` MWh, `power` MW, SoC window `[soc_min, soc_max]`.
     fn battery(
@@ -289,7 +289,8 @@ mod tests {
     }
 
     fn series(prices: &[f64], hours: &[f64]) -> PriceSeries {
-        PriceSeries::new(
+        PriceSeries::contiguous(
+            Timestamp::from_micros(0),
             prices.iter().copied().map(Price::new).collect(),
             hours.iter().copied().map(Duration::from_hours).collect(),
             Currency::Gbp,

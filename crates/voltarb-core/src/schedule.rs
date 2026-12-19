@@ -323,7 +323,7 @@ impl Schedule {
     /// ```
     /// use voltarb_core::{
     ///     Battery, BatteryParams, Constraints, Currency, Duration, Energy, Money, Power, Price,
-    ///     PriceSeries, Schedule, Violation,
+    ///     PriceSeries, Schedule, Timestamp, Violation,
     /// };
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -336,7 +336,8 @@ impl Schedule {
     ///     soc_max: 1.0,
     ///     degradation_cost: Price::new(0.0),
     /// })?;
-    /// let prices = PriceSeries::new(
+    /// let prices = PriceSeries::contiguous(
+    ///     Timestamp::from_micros(0),
     ///     vec![Price::new(-10.0)],
     ///     vec![Duration::from_hours(1.0)],
     ///     Currency::Eur,
@@ -560,7 +561,7 @@ mod tests {
     use super::*;
     use crate::battery::BatteryParams;
     use crate::prices::Currency;
-    use crate::units::Duration;
+    use crate::units::{Duration, Timestamp};
 
     const TOL: f64 = 1e-9;
 
@@ -583,7 +584,8 @@ mod tests {
 
     /// Two one-hour periods, cheap then expensive.
     fn prices() -> PriceSeries {
-        PriceSeries::new(
+        PriceSeries::contiguous(
+            Timestamp::from_micros(0),
             vec![Price::new(10.0), Price::new(50.0)],
             vec![Duration::from_hours(1.0); 2],
             Currency::Gbp,
@@ -674,7 +676,8 @@ mod tests {
 
     #[test]
     fn period_count() {
-        let three = PriceSeries::new(
+        let three = PriceSeries::contiguous(
+            Timestamp::from_micros(0),
             vec![Price::new(1.0); 3],
             vec![Duration::from_hours(1.0); 3],
             Currency::Gbp,

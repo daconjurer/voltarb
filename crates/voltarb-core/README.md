@@ -13,7 +13,7 @@ It buys 1 MWh, of which 0.9 MWh reaches the cells, and sells the 0.81 MWh that c
 ```rust
 use voltarb_core::{
     Battery, BatteryParams, Currency, Duration, Energy, LpOptions, Method, Power, Price,
-    PriceSeries, optimise,
+    PriceSeries, Timestamp, optimise,
 };
 
 let battery = Battery::new(BatteryParams {
@@ -25,7 +25,8 @@ let battery = Battery::new(BatteryParams {
     soc_max: 1.0,
     degradation_cost: Price::new(5.0),
 })?;
-let prices = PriceSeries::new(
+let prices = PriceSeries::contiguous(
+    Timestamp::from_micros(1_780_304_400_000_000), // 2026-06-01T09:00:00Z
     vec![Price::new(20.0), Price::new(100.0)],
     vec![Duration::from_hours(1.0); 2],
     Currency::Gbp,
@@ -59,7 +60,8 @@ assert!(close(m.cycles, 0.9)); // cell side: 0.9 MWh out of 1 MWh usable
 
 ## Prices
 
-- [`PriceSeries`]: one price and one duration per period, in a [`Currency`]; periods may differ in length.
+- [`PriceSeries`]: one start, one price and one duration per period, in a [`Currency`]; periods may differ in length but must join up, so a missing period is a [`PriceError::Gap`].
+- [`PriceSeries::contiguous`] lays periods end to end from one start; [`PriceSeries::new`] takes each period's start and checks that they join up.
 
 ## Schedules
 
@@ -69,7 +71,7 @@ assert!(close(m.cycles, 0.9)); // cell side: 0.9 MWh out of 1 MWh usable
 
 ## Units
 
-[`Power`] in MW, [`Energy`] in MWh, [`Duration`] in hours, [`Price`] per MWh and [`Money`].
+[`Power`] in MW, [`Energy`] in MWh, [`Duration`] in hours, [`Price`] per MWh and [`Money`], and [`Timestamp`] for a point in time in UTC.
 Each is its own type, so power times duration gives energy and adding MW to MWh does not compile.
 
 ## Errors

@@ -161,6 +161,91 @@ impl Duration {
     }
 }
 
+const MICROS_PER_HOUR: f64 = 3_600_000_000.0;
+const MICROS_PER_SECOND: i64 = 1_000_000;
+const SECONDS_PER_DAY: i64 = 86_400;
+
+/// A point in time: whole microseconds since the Unix epoch, in UTC.
+///
+/// Time zones stay with the caller, so the core only ever sees UTC. Adding a [`Duration`]
+/// rounds it to the nearest microsecond, so periods laid end to end join exactly:
+///
+/// ```
+/// use voltarb_core::{Duration, Timestamp};
+///
+/// let nine = Timestamp::from_micros(1_780_304_400_000_000);
+/// assert_eq!(nine.to_string(), "2026-06-01T09:00:00Z");
+/// assert_eq!((nine + Duration::from_minutes(15.0)).to_string(), "2026-06-01T09:15:00Z");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timestamp(i64);
+
+impl Timestamp {
+    /// The timestamp `micros` microseconds after 1970-01-01T00:00:00Z.
+    pub const fn from_micros(micros: i64) -> Self {
+        Self(micros)
+    }
+
+    /// Microseconds since 1970-01-01T00:00:00Z.
+    pub const fn as_micros(self) -> i64 {
+        self.0
+    }
+}
+
+impl Duration {
+    /// The span in whole microseconds, rounded to the nearest; saturates far out of range.
+    pub(crate) fn as_micros_rounded(self) -> i64 {
+        // `as` saturates on overflow and maps NaN to 0; callers validate durations first.
+        #[allow(clippy::cast_possible_truncation)]
+        let micros = (self.0 * MICROS_PER_HOUR).round() as i64;
+        micros
+    }
+}
+
+impl Add<Duration> for Timestamp {
+    type Output = Self;
+    fn add(self, rhs: Duration) -> Self {
+        Self(self.0.saturating_add(rhs.as_micros_rounded()))
+    }
+}
+
+/// ISO 8601 in UTC, with fractional seconds only when they are not zero.
+impl std::fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let seconds = self.0.div_euclid(MICROS_PER_SECOND);
+        let micros = self.0.rem_euclid(MICROS_PER_SECOND);
+        let (y, m, d) = civil_from_days(seconds.div_euclid(SECONDS_PER_DAY));
+        let s = seconds.rem_euclid(SECONDS_PER_DAY);
+        write!(
+            f,
+            "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
+            s / 3600,
+            s / 60 % 60,
+            s % 60
+        )?;
+        if micros != 0 {
+            write!(f, ".{micros:06}")?;
+        }
+        f.write_str("Z")
+    }
+}
+
+/// Year, month and day of `days` since 1970-01-01, in the proleptic Gregorian calendar.
+///
+/// Howard Hinnant's `civil_from_days`: <https://howardhinnant.github.io/date_algorithms.html>.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 impl Mul<Duration> for Power {
     type Output = Energy;
     fn mul(self, rhs: Duration) -> Energy {
@@ -234,5 +319,24 @@ mod tests {
         );
         // One minute is not exact in binary, but round-trips well within solver tolerances.
         assert!((Duration::from_minutes(1.0).as_minutes() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn timestamp_formats_as_utc() {
+        let ts = |us| Timestamp::from_micros(us).to_string();
+        assert_eq!(ts(0), "1970-01-01T00:00:00Z");
+        assert_eq!(ts(-1), "1969-12-31T23:59:59.999999Z");
+        assert_eq!(ts(951_782_400_000_000), "2000-02-29T00:00:00Z");
+        assert_eq!(ts(1_792_977_600_500_000), "2026-10-26T01:20:00.500000Z");
+    }
+
+    #[test]
+    fn timestamp_plus_duration_rounds_to_the_microsecond() {
+        let t0 = Timestamp::from_micros(0);
+        // 1/60 h is 59_999_999.99... us in binary, so it must round, not truncate.
+        assert_eq!((t0 + Duration::from_minutes(1.0)).as_micros(), 60_000_000);
+        let quarters = (0..96).fold(t0, |t, _| t + Duration::from_minutes(15.0));
+        assert_eq!(quarters.as_micros(), 86_400_000_000);
+        assert!(Timestamp::from_micros(1) > t0);
     }
 }
