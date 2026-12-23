@@ -17,7 +17,7 @@ jobs:
   fmt:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: cargo fmt --all --check
 
   doc:
@@ -25,7 +25,7 @@ jobs:
     env:
       RUSTDOCFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           # pyo3's build script needs an interpreter at least as new as the abi3 floor.
@@ -40,7 +40,7 @@ jobs:
         os: [ubuntu-26.04, macos-15, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           # pyo3's build script needs an interpreter at least as new as the abi3 floor.
@@ -58,8 +58,8 @@ jobs:
         os: [ubuntu-26.04, macos-15, windows-2025-vs2026]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: ./.github/actions/rust-cache
       # Builds the extension with maturin and installs it alongside the dev group.
       - run: uv sync --locked
@@ -75,8 +75,8 @@ jobs:
   wheel:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: ./.github/actions/rust-cache
       - run: uv build --wheel --out-dir dist
       # A fresh environment with only the wheel and its runtime dependencies: no dev tools,

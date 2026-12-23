@@ -24,8 +24,8 @@ jobs:
   build:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       # uv builds the extension, which book/generate.py imports for the API reference.
       - uses: ./.github/actions/rust-cache
       # Installs the pnpm version pinned in site/package.json.
@@ -50,7 +50,7 @@ jobs:
           tar xzf "$name.tar.gz"
           echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - run: scripts/build-site.sh
-      - uses: actions/upload-pages-artifact@v5.0.0
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: dist/voltarb
 
