@@ -20,7 +20,11 @@ type Currency = Literal["EUR", "GBP"]
 type Terminal = Literal["at_least_initial", "free"] | Value | Exact
 type Prices = pl.DataFrame | pd.Series[float]
 
+type _Int64s = np.ndarray[tuple[int], np.dtype[np.int64]]
+type _Float64s = np.ndarray[tuple[int], np.dtype[np.float64]]
+
 _MICROSECONDS_PER_HOUR = 3_600_000_000
+_MINUTES_PER_HOUR = 60
 
 
 @dataclass(frozen=True)
@@ -109,11 +113,17 @@ def optimise(
 
     `prices` is either a polars DataFrame with a `timestamp` and a `price` column, or a pandas
     Series of prices indexed by timestamp. Timestamps must be time zone aware, sorted and
-    unique; each marks the start of a period that lasts until the next one. A missing period
-    therefore lengthens the one before it, so fill gaps before optimising.
+    unique; each marks the start of a period. Periods must join up: a missing one is rejected,
+    not covered by stretching the one before it, so fill gaps before optimising.
 
-    The last period lasts as long as the others when the series has one resolution. With mixed
-    resolutions, such as hourly then 15-minute, give its end as `period_end`.
+    A DataFrame's `duration_min` column, when present, gives each period's length in minutes.
+    Otherwise a period lasts until the next start, unless that step is longer than both the step
+    before it and the step after it, which marks a gap. Resolutions may therefore change, such
+    as from hourly to 15-minute. Starts alone cannot show every gap, for example one right after
+    the first period or every other period missing, so prefer `duration_min` when it is known.
+
+    The last period lasts as long as the step before it. Give its end as `period_end` when that
+    is wrong, for a single period, or when the last step is longer than the one before it.
 
     - `initial_energy_mwh`: the energy stored in the cells at the start, within the battery's
       SoC bounds. It belongs to the run, not the battery: a rolling backtest passes each
@@ -129,7 +139,7 @@ def optimise(
     problem with no feasible schedule raises `voltarb.OptimiseError`.
     """
     frame = _price_frame(prices)
-    starts_us, duration_h = _periods(frame["timestamp"], period_end)
+    starts_us, duration_h = _periods(frame, period_end)
     price = frame["price"].cast(pl.Float64).to_numpy()
     terminal_value, terminal_exact_mwh = _terminal(terminal)
     s = _core.optimise_arrays(
@@ -171,12 +181,14 @@ def optimise(
 
 
 def _price_frame(prices: Prices) -> pl.DataFrame:
-    """`timestamp` and `price` columns, from either supported input type."""
+    """`timestamp`, `price` and any `duration_min` columns, from either supported input type."""
     if isinstance(prices, pl.DataFrame):
         missing = {"timestamp", "price"} - set(prices.columns)
         if missing:
             msg = f"prices is missing column(s) {sorted(missing)}"
             raise ValueError(msg)
+        if "duration_min" in prices.columns:
+            return prices.select("timestamp", "price", "duration_min")
         return prices.select("timestamp", "price")
     # pandas is optional: if it was never imported, `prices` cannot be a pandas object.
     pd_module = sys.modules.get("pandas")
@@ -209,13 +221,14 @@ def _pandas_frame(prices: pd.Series[float]) -> pl.DataFrame:
 
 
 def _periods(
-    timestamps: pl.Series,
+    frame: pl.DataFrame,
     period_end: datetime | None,
-) -> tuple[
-    np.ndarray[tuple[int], np.dtype[np.int64]],
-    np.ndarray[tuple[int], np.dtype[np.float64]],
-]:
-    """Each period's UTC start in microseconds, and its length in hours up to the next start."""
+) -> tuple[_Int64s, _Float64s]:
+    """Each period's UTC start in microseconds, and its length in hours.
+
+    The core checks that the periods join up.
+    """
+    timestamps = frame["timestamp"]
     dtype = timestamps.dtype
     if not isinstance(dtype, pl.Datetime):
         msg = f"timestamps must be datetimes, got {dtype}"
@@ -227,24 +240,55 @@ def _periods(
         msg = "timestamps contain nulls"
         raise ValueError(msg)
     utc = timestamps.dt.convert_time_zone("UTC").dt.cast_time_unit("us")
-    steps = utc.diff().drop_nulls().dt.total_microseconds()
+    starts_us = utc.dt.epoch("us").to_numpy()
+    steps = np.diff(starts_us)
     if (steps == 0).any():
         msg = f"duplicate timestamp {utc.filter(utc.is_duplicated())[0]}"
         raise ValueError(msg)
     if (steps < 0).any():
         msg = "timestamps must be sorted in ascending order"
         raise ValueError(msg)
-    last = _last_step_us(utc, steps, period_end)
-    starts_us = utc.dt.epoch("us").to_numpy()
-    duration_h = (
-        steps.append(pl.Series([last], dtype=pl.Int64)).cast(pl.Float64).to_numpy()
-        / _MICROSECONDS_PER_HOUR
-    )
-    return starts_us, duration_h
+    if "duration_min" in frame.columns:
+        return starts_us, _given_durations_h(frame["duration_min"], period_end)
+    last = _last_duration_us(utc, steps, period_end)
+    return starts_us, _infer_durations_us(steps, last) / _MICROSECONDS_PER_HOUR
 
 
-def _last_step_us(utc: pl.Series, steps: pl.Series, period_end: datetime | None) -> int:
-    """The last period's length in microseconds: up to `period_end`, else the only step."""
+def _given_durations_h(
+    duration_min: pl.Series,
+    period_end: datetime | None,
+) -> _Float64s:
+    """The `duration_min` column in hours."""
+    if period_end is not None:
+        msg = "give either a duration_min column or period_end, not both"
+        raise ValueError(msg)
+    if not duration_min.dtype.is_numeric():
+        msg = f"duration_min must be numeric, got {duration_min.dtype}"
+        raise TypeError(msg)
+    if duration_min.null_count():
+        msg = "duration_min contains nulls"
+        raise ValueError(msg)
+    return duration_min.cast(pl.Float64).to_numpy() / _MINUTES_PER_HOUR
+
+
+def _infer_durations_us(steps: _Int64s, last: int) -> _Int64s:
+    """Each period's length: the step to the next start, or `last` for the last period.
+
+    A step longer than both its neighbours is a gap, not a change of resolution, so its period
+    keeps the length of the step before it and the core sees that it does not join up.
+    """
+    durations = np.append(steps, last)
+    before, step, after = durations[:-2], durations[1:-1], durations[2:]
+    durations[1:-1] = np.where((step > before) & (step > after), before, step)
+    return durations
+
+
+def _last_duration_us(
+    utc: pl.Series,
+    steps: _Int64s,
+    period_end: datetime | None,
+) -> int:
+    """The last period's length in microseconds: up to `period_end`, else the last step."""
     if period_end is not None:
         if period_end.tzinfo is None:
             msg = "period_end must be time zone aware"
@@ -257,14 +301,17 @@ def _last_step_us(utc: pl.Series, steps: pl.Series, period_end: datetime | None)
             msg = f"period_end must be after the last timestamp {utc[-1]}"
             raise ValueError(msg)
         return last
-    distinct = steps.unique()
-    if len(distinct) == 1:
-        return int(distinct[0])
-    if len(distinct) == 0:
+    if len(steps) == 0:
         msg = "a single period needs period_end to give its length"
-    else:
-        msg = "prices mix resolutions, so give the last period's end as period_end"
-    raise ValueError(msg)
+        raise ValueError(msg)
+    if len(steps) > 1 and steps[-1] > steps[-2]:
+        msg = (
+            f"the last step, from {utc[-2]} to {utc[-1]}, is longer than the one before it: "
+            "either a period is missing or the resolution changes, so give the last "
+            "period's end as period_end"
+        )
+        raise ValueError(msg)
+    return int(steps[-1])
 
 
 def _terminal(terminal: Terminal) -> tuple[float | None, float | None]:

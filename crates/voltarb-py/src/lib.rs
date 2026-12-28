@@ -9,7 +9,7 @@ use pyo3::create_exception;
 use pyo3::exceptions::{PyException, PyValueError};
 use pyo3::prelude::*;
 use voltarb_core::{
-    Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Method, Power, Price,
+    Constraints, Currency, CycleCap, Duration, Energy, LpOptions, Method, Power, Price, PriceError,
     PriceSeries, Terminal, Timestamp, optimise,
 };
 
@@ -22,6 +22,19 @@ create_exception!(
 
 fn value_error(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
+}
+
+/// Missing periods also name the function that fills them; overlaps, the other kind of
+/// [`PriceError::Gap`], cannot be filled.
+fn price_error(e: PriceError) -> PyErr {
+    match e {
+        PriceError::Gap {
+            end, next_start, ..
+        } if end < next_start => {
+            value_error(format!("{e}; va.data.fill_gaps fills missing periods"))
+        }
+        _ => value_error(e),
+    }
 }
 
 /// Invalid options are the caller's input, so they are a `ValueError`; the rest are solver outcomes.
@@ -183,7 +196,7 @@ fn optimise_arrays(
             .collect(),
         parse_currency(currency)?,
     )
-    .map_err(value_error)?;
+    .map_err(price_error)?;
     let method = Method::Lp(LpOptions {
         constraints: Constraints {
             terminal: terminal(terminal_value, terminal_exact_mwh)?,

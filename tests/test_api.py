@@ -135,22 +135,97 @@ def test_clock_change_days(day: str, periods: int) -> None:
     assert s["duration_h"].to_list() == [0.5] * periods
 
 
-def test_mixed_resolution_needs_period_end() -> None:
+def at(*hours: float) -> pl.DataFrame:
+    """One price per start, given in hours after 2026-01-01T00:00Z."""
     start = datetime(2026, 1, 1, tzinfo=UTC)
-    hourly = [start, start + timedelta(hours=1)]
-    quarters = [start + timedelta(hours=2, minutes=15 * i) for i in range(4)]
-    prices = pl.DataFrame({"timestamp": hourly + quarters, "price": [10.0] * 6})
+    return pl.DataFrame(
+        {
+            "timestamp": [start + timedelta(hours=h) for h in hours],
+            "price": [10.0] * len(hours),
+        },
+    )
+
+
+def durations(prices: pl.DataFrame, end_h: float | None = None) -> list[float]:
+    """The period lengths `optimise` works out, with `period_end` at `end_h` if given."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    return (
+        va.optimise(
+            BATTERY,
+            prices,
+            initial_energy_mwh=0.0,
+            currency="EUR",
+            period_end=None if end_h is None else start + timedelta(hours=end_h),
+        )
+        .schedule["duration_h"]
+        .to_list()
+    )
+
+
+def test_resolution_changes_are_not_gaps() -> None:
+    to_quarters = at(0, 1, 2, 2.25, 2.5, 2.75)
+    expected = [1.0, 1.0, 0.25, 0.25, 0.25, 0.25]
+    assert durations(to_quarters) == expected
+    assert durations(to_quarters, end_h=3) == expected
+    assert durations(at(0, 0.25, 0.5, 0.75, 1, 2, 3)) == [0.25] * 4 + [1.0] * 3
+
+
+@pytest.mark.parametrize("end_h", [None, 8])
+@pytest.mark.parametrize(
+    ("hours", "end", "next_start"),
+    [
+        ((0, 1, 3, 4, 5, 6, 7), "02:00", "03:00"),
+        ((0, 1, 5, 6, 7), "02:00", "05:00"),  # several missing in a row
+        ((0, 1, 3, 4, 6, 7), "02:00", "03:00"),  # two gaps: the first is named
+        ((0, 1, 2, 4, 4.25, 4.5, 4.75, *range(5, 8)), "03:00", "04:00"),
+        ((0, 1, 2, 3.25, 3.5, 3.75, *range(4, 8)), "03:00", "03:15"),
+    ],
+)
+def test_missing_periods_raise(
+    hours: tuple[float, ...],
+    end: str,
+    next_start: str,
+    end_h: float | None,
+) -> None:
+    message = (
+        f"ends at 2026-01-01T{end}:00Z but the next starts at "
+        rf"2026-01-01T{next_start}:00Z.*va\.data\.fill_gaps"
+    )
+    with pytest.raises(ValueError, match=message):
+        durations(at(*hours), end_h)
+
+
+def test_longer_last_step_needs_period_end() -> None:
+    # Either 02:00 is missing, or the series changes to two-hourly: only the end can tell.
+    prices = at(0, 1, 3)
     with pytest.raises(ValueError, match="period_end"):
-        va.optimise(BATTERY, prices, initial_energy_mwh=0.0, currency="EUR")
-    end = start + timedelta(hours=3)
-    s = va.optimise(
-        BATTERY,
-        prices,
-        initial_energy_mwh=0.0,
-        currency="EUR",
-        period_end=end,
-    ).schedule
-    assert s["duration_h"].to_list() == [1.0, 1.0, 0.25, 0.25, 0.25, 0.25]
+        durations(prices)
+    with pytest.raises(ValueError, match="ends at 2026-01-01T02:00:00Z"):
+        durations(prices, end_h=4)
+    assert durations(prices, end_h=5) == [1.0, 2.0, 2.0]
+
+
+def test_duration_min_is_used_as_given() -> None:
+    def with_minutes(prices: pl.DataFrame, minutes: list[int | None]) -> pl.DataFrame:
+        return prices.with_columns(pl.Series("duration_min", minutes, dtype=pl.Int16))
+
+    # Nothing is inferred: the last period's length needs no period_end.
+    assert durations(with_minutes(at(0, 1, 1.25), [60, 15, 60])) == [1.0, 0.25, 1.0]
+    assert durations(with_minutes(at(0), [30])) == [0.5]
+    # Inference cannot see a gap after the first period; the durations can.
+    with pytest.raises(ValueError, match="ends at 2026-01-01T01:00:00Z"):
+        durations(with_minutes(at(0, 2, 3), [60, 60, 60]))
+    with pytest.raises(ValueError, match="ends at 2026-01-01T02:00:00Z") as overlap:
+        durations(with_minutes(at(0, 1), [120, 60]))
+    assert "fill_gaps" not in str(overlap.value)
+    with pytest.raises(ValueError, match="nulls"):
+        durations(with_minutes(at(0, 1), [60, None]))
+    with pytest.raises(ValueError, match="finite and positive"):
+        durations(with_minutes(at(0, 1), [60, 0]))
+    with pytest.raises(ValueError, match="period_end"):
+        durations(with_minutes(at(0, 1), [60, 60]), end_h=2)
+    with pytest.raises(TypeError, match="duration_min must be numeric"):
+        durations(at(0, 1).with_columns(duration_min=pl.lit("60")))
 
 
 def test_single_period_needs_period_end() -> None:
